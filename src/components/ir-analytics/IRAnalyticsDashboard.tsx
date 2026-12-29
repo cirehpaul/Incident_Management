@@ -1,48 +1,48 @@
 ﻿'use client';
 
-import React, { useState, useMemo, useCallback, useRef } from 'react';
-import { SlidersHorizontal, Zap } from 'lucide-react';
+import React, { useState, useMemo, useCallback, useId } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { AnalyticsDashboardHeader } from './AnalyticsDashboardHeader';
 import type {
   NormalizedTicket,
   IRDashboardFilters,
+  IRChartSelection,
+  IRWorkload,
   TechRankMode,
 } from '@/types/ir-analytics';
-import { DEFAULT_FILTERS } from '@/types/ir-analytics';
+import { ANALYTICS_TOP_COUNT, DEFAULT_FILTERS, NOT_ASSIGNED_DEPARTMENT } from '@/types/ir-analytics';
 import {
   applyFilters,
   computeSummaryStats,
   computeMonthlyTrend,
   computeStatusDistribution,
-  computeIncidentTypeDistribution,
   computeDepartmentDistribution,
   computeAgingDistribution,
   computeTechnicianRankings,
-  exportToCSV,
-  ticketsToExportRows,
   convertIncidentsToNormalizedTickets,
+  mergeAnalyticsSnapshots,
 } from '@/lib/ir-analytics/engine';
+import { toValidDate } from '@/lib/aging/calculator';
+import { latestMonthlyRequestRows } from '@/lib/monthly/request-view';
+import { normalizeReportRequestId } from '@/lib/report/ticket-edits';
+import { getRequestKind } from '@/lib/report/request-kind';
 import type { Incident } from '@/types/incident';
 import type { StoredReport } from '@/lib/storage/report-storage';
 import { IncidentOverviewCharts } from '@/components/ui/IncidentOverviewCharts';
 import { AnalyticsClearButton } from '@/components/ui/AnalyticsClearButton';
 import { IRSummaryCards } from './SummaryCards';
 import { IRFilterBar } from './FilterBar';
-import { BarChart, CHART_COLORS, AGING_COLORS, analyticsChartColor } from './Charts';
-
-export interface ReportSourceItem {
-  id: string;
-  name: string;
-  type: 'all' | 'monthly' | 'aging' | 'weekly';
-  period: string;
-  ticketCount: number;
-  tickets: NormalizedTicket[];
-}
+import { analyticsChartColor } from './Charts';
+import { AgingDistributionCard, IncidentCategoryCard } from './IRDistributions';
 
 interface AnalyticsReport {
   id: string;
   title: string;
   period: string;
   routedIncidents?: Incident[];
+  reportData?: { generatedAt?: Date | string };
+  savedAt?: string;
+  serverSavedAt?: string;
 }
 
 export interface IRAnalyticsDashboardProps {
@@ -53,11 +53,17 @@ export interface IRAnalyticsDashboardProps {
   legacyReports: StoredReport[];
   isLoading: boolean;
   hasLoadError: boolean;
+  dashboardSwitcher?: React.ReactNode;
+  onViewAgingBacklog?: () => void;
+  onReviewAgingTickets?: (ids: string[]) => void;
+  onViewCategoryTickets?: (category: string, ids: string[]) => void;
 }
 
-const SOURCE_ICONS = { monthly: '📊', aging: '⏳', weekly: '📅' };
 const FILTER_KEYS = Object.keys(DEFAULT_FILTERS) as (keyof IRDashboardFilters)[];
-type ClearPanel = 'toolbar' | 'trend' | 'status' | 'aging' | 'technicians' | 'departments';
+const TECHNICIAN_RANK_COLORS = ['#2862e8', '#994fe6', '#6358df', '#1c9ca3', '#e59416'];
+const DEPARTMENT_RANK_COLORS = ['#2862e8', '#6358df', '#1c9ca3', '#e59416', '#df454b'];
+const OTHER_RANK_COLOR = '#8894a6';
+type ClearPanel = 'toolbar' | 'trend' | 'status' | 'aging' | 'categories' | 'technicians' | 'departments';
 
 export function IRAnalyticsDashboard({
   agingReports,
@@ -65,64 +71,62 @@ export function IRAnalyticsDashboard({
   legacyReports,
   isLoading,
   hasLoadError,
+  dashboardSwitcher,
+  onViewAgingBacklog,
+  onReviewAgingTickets,
+  onViewCategoryTickets,
 }: IRAnalyticsDashboardProps) {
-  const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
   const [filters, setFilters] = useState<IRDashboardFilters>(DEFAULT_FILTERS);
   const [techRankMode, setTechRankMode] = useState<TechRankMode>('resolved');
-  const [chartSelection, setChartSelection] = useState<{ chart: 'trend' | 'aging'; label: string } | null>(null);
+  const [chartSelection, setChartSelection] = useState<IRChartSelection | null>(null);
   const [clearPanel, setClearPanel] = useState<ClearPanel>('toolbar');
   const [showFilters, setShowFilters] = useState(false);
 
-  const { reportSources, tickets } = useMemo(() => {
-    const sources: ReportSourceItem[] = [];
-    const ticketsById = new Map<string, NormalizedTicket>();
+  const tickets = useMemo(() => {
+    const sources: { snapshotTime: number; tickets: NormalizedTicket[] }[] = [];
+    const sourceIds = new Set<string>();
+    const referenceDate = new Date();
+    const serviceIds = new Set(latestMonthlyRequestRows([...monthlyReports, ...agingReports])
+      .filter(ticket => getRequestKind(ticket) === 'sr').map(ticket => normalizeReportRequestId(ticket.requestId)));
 
-    function addSource(report: AnalyticsReport, type: StoredReport['type'], incidents: Incident[] | undefined, label: string) {
+    function addSource(report: AnalyticsReport, type: StoredReport['type'], incidents: Incident[] | undefined) {
       if (!Array.isArray(incidents) || incidents.length === 0) return;
-      const id = report.id || type + '-' + report.period;
+      const rows = incidents.filter(ticket => getRequestKind(ticket) === 'ir' &&
+        !serviceIds.has(normalizeReportRequestId(String(ticket.requestId ?? ''))));
+      if (!rows.length) return;
+      const id = `${type}:${report.id || report.period}`;
+      if (sourceIds.has(id)) return;
       try {
-        const normalized = convertIncidentsToNormalizedTickets(incidents, type + '-' + id);
         sources.push({
-          id,
-          name: `${label} (${report.period})`,
-          type,
-          period: report.period || '',
-          ticketCount: normalized.length,
-          tickets: normalized,
+          snapshotTime: (toValidDate(report.reportData?.generatedAt) ?? toValidDate(report.savedAt))?.getTime() ?? 0,
+          tickets: convertIncidentsToNormalizedTickets(rows, id, referenceDate),
         });
-        for (const ticket of normalized) ticketsById.set(ticket.ticketId, ticket);
+        sourceIds.add(id);
       } catch (error) {
         console.warn('Could not read incident analytics for ' + type + ' report:', error);
       }
     }
 
     for (const report of monthlyReports) {
-      addSource(report, 'monthly', report.routedIncidents || report.reportData.allTickets || report.reportData.closedTickets,
-        `${SOURCE_ICONS.monthly} Monthly: ${report.title || 'Monthly Report'}`);
+      const incidents = [report.routedIncidents, report.reportData.allTickets, report.reportData.closedTickets]
+        .find((rows) => rows?.length);
+      addSource(report, 'monthly', incidents);
     }
     for (const report of agingReports) {
-      addSource(report, 'aging', report.routedIncidents, `${SOURCE_ICONS.aging} Aging: ${report.title || 'Aging Report'}`);
+      addSource(report, 'aging', report.routedIncidents);
     }
     for (const report of legacyReports) {
-      if (report && SOURCE_ICONS[report.type] && !sources.some(source => source.id === report.id)) {
-        addSource(report, report.type, report.routedIncidents, `📁 ${SOURCE_ICONS[report.type]} ${report.title}`);
-      }
+      if (report && !report.privateOnly) addSource(report, report.type, report.routedIncidents);
     }
 
-    return { reportSources: sources, tickets: Array.from(ticketsById.values()) };
+    return mergeAnalyticsSnapshots(sources);
   }, [agingReports, monthlyReports, legacyReports]);
 
-  const sourceTickets = useMemo(() => {
-    if (selectedSourceId === 'all') return tickets;
-    const found = reportSources.find((s) => s.id === selectedSourceId);
-    return found ? found.tickets : tickets;
-  }, [selectedSourceId, reportSources, tickets]);
-
-  const canonicalTickets = useMemo(() => sourceTickets.filter((t) => t.isCanonicalTicket), [sourceTickets]);
+  const canonicalTickets = useMemo(() => tickets.filter((t) => t.isCanonicalTicket), [tickets]);
 
   const filteredTickets = useMemo(() => {
-    return applyFilters(canonicalTickets, filters);
-  }, [canonicalTickets, filters]);
+    return applyFilters(canonicalTickets, filters, chartSelection);
+  }, [canonicalTickets, filters, chartSelection]);
 
   const summary = useMemo(
     () => computeSummaryStats(canonicalTickets.length, filteredTickets, filters.inactivityThreshold),
@@ -133,43 +137,51 @@ export function IRAnalyticsDashboard({
   const statusDist = useMemo(() => computeStatusDistribution(filteredTickets).map(({ label, value }) => ({
     label, count: value,
   })), [filteredTickets]);
-  const typeDist = useMemo(() => computeIncidentTypeDistribution(filteredTickets), [filteredTickets]);
   const deptDist = useMemo(() => computeDepartmentDistribution(filteredTickets), [filteredTickets]);
+  const unassignedByTechnician = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { department, technician } of filteredTickets) {
+      if (department !== NOT_ASSIGNED_DEPARTMENT) continue;
+      counts.set(technician, (counts.get(technician) ?? 0) + 1);
+    }
+    return Array.from(counts).sort(([nameA, countA], [nameB, countB]) => countB - countA || nameA.localeCompare(nameB));
+  }, [filteredTickets]);
   const agingDist = useMemo(() => computeAgingDistribution(filteredTickets, filters.includeResolved), [filteredTickets, filters.includeResolved]);
-  const techRankings = useMemo(() => computeTechnicianRankings(filteredTickets), [filteredTickets]);
+  const techRankings = useMemo(() => computeTechnicianRankings(filteredTickets, filters.inactivityThreshold), [filteredTickets, filters.inactivityThreshold]);
+  const total = summary.totalUniqueTickets;
 
   const technicians = useMemo(() => Array.from(new Set(canonicalTickets.map((t) => t.technician))).filter(Boolean).sort(), [canonicalTickets]);
   const incidentTypes = useMemo(() => Array.from(new Set(canonicalTickets.map((t) => t.incidentType))).filter(Boolean).sort(), [canonicalTickets]);
   const departments = useMemo(() => Array.from(new Set(canonicalTickets.map((t) => t.department))).filter(Boolean).sort(), [canonicalTickets]);
-  const statuses = useMemo(() => Array.from(new Set(canonicalTickets.map((t) => (t.rawStatus || t.statusCategory).trim()))).filter(Boolean).sort(), [canonicalTickets]);
+  const statuses = useMemo(() => computeStatusDistribution(canonicalTickets).map(({ label }) => label).sort(), [canonicalTickets]);
 
   const activeFilterCount = FILTER_KEYS.filter((key) => filters[key] !== DEFAULT_FILTERS[key]).length;
-  const canClear = activeFilterCount > 0 || chartSelection !== null || selectedSourceId !== 'all' || techRankMode !== 'resolved';
+  const canClear = activeFilterCount > 0 || chartSelection !== null || techRankMode !== 'resolved';
   const panelsWithSelection: Record<ClearPanel, boolean> = {
     toolbar: true,
     trend: chartSelection?.chart === 'trend' && irTrend.some(({ label }) => label === chartSelection.label),
-    status: Boolean(filters.status),
+    status: Boolean(filters.status || filters.workload),
     aging: chartSelection?.chart === 'aging',
+    categories: Boolean(filters.incidentType),
     technicians: Boolean(filters.technician) || techRankMode !== 'resolved',
     departments: Boolean(filters.department) && deptDist.length > 0,
   };
   const clearLocation = canClear ? (panelsWithSelection[clearPanel] ? clearPanel : 'toolbar') : null;
 
-  const handleCardClick = useCallback((statusFilter: string) => {
+  const handleCardClick = useCallback((workload: IRWorkload) => {
     setClearPanel('status');
-    setFilters((f) => ({ ...f, status: statusFilter === f.status ? '' : statusFilter }));
+    setFilters((f) => ({ ...f, status: '', workload: workload === f.workload ? '' : workload }));
   }, []);
 
-  function toggleChartSelection(chart: 'trend' | 'aging', label: string) {
-    setClearPanel(chart);
-    setChartSelection((current) => current?.chart === chart && current.label === label ? null : { chart, label });
+  function toggleChartSelection(selection: IRChartSelection) {
+    setClearPanel(selection.chart);
+    setChartSelection((current) => current?.chart === selection.chart && current.label === selection.label ? null : selection);
   }
 
   function clearSelections() {
     setClearPanel('toolbar');
     setChartSelection(null);
     setFilters(DEFAULT_FILTERS);
-    setSelectedSourceId('all');
     setTechRankMode('resolved');
   }
 
@@ -177,68 +189,40 @@ export function IRAnalyticsDashboard({
     return clearLocation === panel ? clearSelections : undefined;
   }
 
-  function changeSource(sourceId: string) {
-    setClearPanel('toolbar');
-    setSelectedSourceId(sourceId);
-  }
-
-  const handleExportCSV = () => {
-    const rows = ticketsToExportRows(filteredTickets, new Date().toLocaleDateString());
-    exportToCSV(rows, `IR_Analytics_Summary_${new Date().toISOString().slice(0, 10)}.csv`);
-  };
-
-  const handleExportTechnicians = () => {
-    const rows = techRankings.map((r) => ({
-      Rank: r.rank,
-      Technician: r.technician,
-      'Incidents Assigned': r.assigned,
-      'Incidents Resolved': r.resolved,
-      'Open Incidents': r.open,
-      'Pending Incidents': r.pending,
-      'In Progress': r.inProgress,
-      'Stagnant 7d+': r.noMovement7d,
-      'Resolution Rate (%)': r.resolutionRate !== null ? r.resolutionRate.toFixed(1) : 'N/A',
-      'Avg Resolution Days': r.avgResolutionDays !== null ? r.avgResolutionDays.toFixed(1) : 'N/A',
-    }));
-    exportToCSV(rows, `Technician_Performance_${new Date().toISOString().slice(0, 10)}.csv`);
-  };
-
   const sortedRankings = useMemo(() => {
     const copy = [...techRankings];
     switch (techRankMode) {
       case 'resolved': copy.sort((a, b) => b.resolved - a.resolved); break;
       case 'assigned': copy.sort((a, b) => b.assigned - a.assigned); break;
       case 'resolutionRate': copy.sort((a, b) => (b.resolutionRate ?? -1) - (a.resolutionRate ?? -1)); break;
-      case 'aging': copy.sort((a, b) => b.noMovement7d - a.noMovement7d); break;
-      case 'avgResolution': copy.sort((a, b) => (b.avgResolutionDays ?? -1) - (a.avgResolutionDays ?? -1)); break;
+      case 'aging': copy.sort((a, b) => b.stagnantTickets - a.stagnantTickets); break;
     }
     return copy.map((r, i) => ({ ...r, rank: i + 1 }));
   }, [techRankings, techRankMode]);
 
-  if (isLoading && tickets.length === 0) {
+  if ((isLoading || hasLoadError) && tickets.length === 0) {
     return (
-      <div style={{ textAlign: 'center', padding: '80px 20px', color: 'var(--ui-secondary, #94a3b8)' }}>
+      <div id="ir-analytics-container">
+        <AnalyticsDashboardHeader incidentCount={null} hasIncidents={false}
+          onToggleFilters={() => setShowFilters((v) => !v)}
+          showFilters={false} activeFilterCount={0} switcher={dashboardSwitcher} />
+        {isLoading && <div style={{ textAlign: 'center', padding: '80px 20px', color: 'var(--ui-secondary, #94a3b8)' }}>
         <div style={{ fontSize: '36px', marginBottom: '14px' }}>⏳</div>
         <p style={{ fontSize: '15px', fontWeight: 600, color: 'var(--ui-muted, #64748b)' }}>
           Loading incident analytics from reporting modules…
         </p>
+        </div>}
       </div>
     );
   }
 
   if (canonicalTickets.length === 0) {
-    if (hasLoadError) return null;
-
     return (
       <div id="ir-analytics-container">
-        <DashboardHeader
-          canonicalCount={0}
-          summary={null}
-          reportSources={reportSources}
-          selectedSourceId={selectedSourceId}
-          onSourceChange={changeSource}
-          onExport={handleExportCSV}
-          filteredCount={0}
+        <AnalyticsDashboardHeader
+          switcher={dashboardSwitcher}
+          incidentCount={0}
+          hasIncidents={false}
           onClear={canClear ? clearSelections : undefined}
           showFilters={showFilters}
           onToggleFilters={() => setShowFilters((v) => !v)}
@@ -259,7 +243,7 @@ export function IRAnalyticsDashboard({
             No Published Reports Available
           </h3>
           <p style={{ fontSize: '13px', color: 'var(--ui-muted, #64748b)', maxWidth: '480px', margin: '0 auto 24px', lineHeight: 1.8 }}>
-            This public dashboard automatically aggregates analytics from published Weekly, Monthly, and Aging reports.
+            This public dashboard aggregates analytics from published reports with incident details.
             Publish a report in the administrator workspace to populate live incident analytics here.
           </p>
         </div>
@@ -269,14 +253,10 @@ export function IRAnalyticsDashboard({
 
   return (
     <div id="ir-analytics-container">
-      <DashboardHeader
-        canonicalCount={canonicalTickets.length}
-        summary={summary}
-        reportSources={reportSources}
-        selectedSourceId={selectedSourceId}
-        onSourceChange={changeSource}
-        onExport={handleExportCSV}
-        filteredCount={filteredTickets.length}
+      <AnalyticsDashboardHeader
+        switcher={dashboardSwitcher}
+        incidentCount={total}
+        hasIncidents
         onClear={clearFor('toolbar')}
         showFilters={showFilters}
         onToggleFilters={() => setShowFilters((v) => !v)}
@@ -288,6 +268,9 @@ export function IRAnalyticsDashboard({
             filters={filters}
             onChange={(next) => {
               setClearPanel('toolbar');
+              if (!next.includeResolved && chartSelection?.chart === 'aging' && chartSelection.bucket === 'resolved') {
+                setChartSelection(null);
+              }
               setFilters(next);
             }}
             technicians={technicians}
@@ -299,41 +282,12 @@ export function IRAnalyticsDashboard({
         )}
       </div>
       <IRSummaryCards stats={summary} filters={filters} onCardClick={handleCardClick} />
-      <SectionDivider label="Analytics Overview" />
-      <IncidentOverviewCharts trend={irTrend} statuses={statusDist} compact
-        selectedMonth={chartSelection?.chart === 'trend' ? chartSelection.label : undefined}
-        onMonthSelect={(label) => toggleChartSelection('trend', label)}
-        onStatusSelect={(label) => {
-          setClearPanel('status');
-          setFilters((current) => ({ ...current, status: label }));
-        }}
-        onClearTrend={clearFor('trend')}
-        onClearStatus={clearFor('status')}
-      />
-      <div className="analytics-chart-grid">
-        <BarChart
-          data={agingDist}
-          title="Aging & Inactivity Distribution"
-          colorMap={AGING_COLORS}
-          cylindrical
-          height={148}
-          maxBars={5}
-          selectedLabel={chartSelection?.chart === 'aging' ? chartSelection.label : undefined}
-          onBarClick={(_, label) => toggleChartSelection('aging', label)}
-          onClear={clearFor('aging')}
-        />
-        <BarChart
-          data={typeDist}
-          title="Incident Category Distribution"
-          height={148}
-          maxBars={6}
-        />
-      </div>
       <SectionDivider label="Performance & Department Distribution" />
       <div className="analytics-ranking-grid">
         <TopTechniciansCard
           rankings={sortedRankings}
           rankMode={techRankMode}
+          inactivityThreshold={filters.inactivityThreshold}
           onRankModeChange={(mode) => {
             setClearPanel('technicians');
             setTechRankMode(mode);
@@ -345,19 +299,51 @@ export function IRAnalyticsDashboard({
           onClear={clearFor('technicians')}
           activeTech={filters.technician}
         />
-        {deptDist.length > 0 && (
-          <DepartmentRankingCard
-            data={deptDist}
-            total={canonicalTickets.length}
-            onDeptClick={(dept) => {
-              setClearPanel('departments');
-              setFilters((f) => ({ ...f, department: dept === f.department ? '' : dept }));
-            }}
-            onClear={clearFor('departments')}
-            activeDept={filters.department}
-          />
-        )}
+        <DepartmentRankingCard
+          data={deptDist}
+          total={total}
+          unassignedByTechnician={unassignedByTechnician}
+          onDeptClick={(dept) => {
+            setClearPanel('departments');
+            setFilters((f) => ({ ...f, department: dept === f.department ? '' : dept }));
+          }}
+          onClear={clearFor('departments')}
+          activeDept={filters.department}
+        />
       </div>
+      <div className="analytics-chart-grid">
+        <AgingDistributionCard
+          rows={agingDist}
+          incidentTotal={total}
+          includeResolved={filters.includeResolved}
+          selectedLabel={chartSelection?.chart === 'aging' ? chartSelection.label : undefined}
+          onSelect={({ label, bucket }) => toggleChartSelection({ chart: 'aging', label, bucket })}
+          onClear={clearFor('aging')}
+          onViewBacklog={onViewAgingBacklog}
+          onReview={onReviewAgingTickets}
+        />
+        <IncidentCategoryCard
+          tickets={filteredTickets}
+          selectedLabel={filters.incidentType || undefined}
+          onViewTickets={onViewCategoryTickets}
+          onSelect={(label) => {
+            setClearPanel('categories');
+            setFilters((current) => ({ ...current, incidentType: current.incidentType === label ? '' : label }));
+          }}
+          onClear={clearFor('categories')}
+        />
+      </div>
+      <SectionDivider label="Analytics Overview" />
+      <IncidentOverviewCharts trend={irTrend} statuses={statusDist} compact incidentTotal={total}
+        selectedMonth={chartSelection?.chart === 'trend' ? chartSelection.label : undefined}
+        onMonthSelect={(label) => toggleChartSelection({ chart: 'trend', label })}
+        onStatusSelect={(label) => {
+          setClearPanel('status');
+          setFilters((current) => ({ ...current, workload: '', status: current.status === label ? '' : label }));
+        }}
+        onClearTrend={clearFor('trend')}
+        onClearStatus={clearFor('status')}
+      />
       <style>{`
         @keyframes slideDown {
           from { opacity: 0; transform: translateY(-8px); }
@@ -368,130 +354,95 @@ export function IRAnalyticsDashboard({
   );
 }
 
-function DashboardHeader({
-  canonicalCount,
-  summary,
-  reportSources,
-  selectedSourceId,
-  onSourceChange,
-  onExport,
-  filteredCount,
-  onClear,
-  showFilters,
-  onToggleFilters,
-  activeFilterCount,
-}: {
-  canonicalCount: number;
-  summary: any;
-  reportSources: ReportSourceItem[];
-  selectedSourceId: string;
-  onSourceChange: (id: string) => void;
-  onExport: () => void;
-  filteredCount: number;
-  onClear?: () => void;
-  showFilters: boolean;
-  onToggleFilters: () => void;
-  activeFilterCount: number;
-}) {
-  const filtersButton = useRef<HTMLButtonElement>(null);
-  const sourceSelect = useRef<HTMLSelectElement>(null);
-
-  return (
-    <div className="analytics-report-header">
-      <div className="analytics-report-brand">
-        <span className="analytics-report-mark"><img src="/images/DASH.png" alt="" /></span>
-        <div className="analytics-report-title">
-          <h2>IR Analytics Dashboard</h2>
-          <span className="analytics-report-count">{canonicalCount.toLocaleString()} Total Incidents</span>
-        </div>
-      </div>
-
-      <div className="analytics-report-actions">
-        {canonicalCount > 0 && (
-          <button ref={filtersButton} type="button" className="analytics-filter-toggle" aria-expanded={showFilters}
-            aria-controls="analytics-advanced-filters" onClick={onToggleFilters}>
-            <SlidersHorizontal size={15} aria-hidden="true" />
-            Filters{activeFilterCount > 0 ? ' (' + activeFilterCount + ')' : ''}
-          </button>
-        )}
-        <AnalyticsClearButton onClear={onClear} restoreFocus={() => (filtersButton.current ?? sourceSelect.current)?.focus()} />
-        {reportSources.length > 0 && (
-          <div className="analytics-source-picker">
-            <Zap className="analytics-source-icon" size={14} aria-hidden="true" />
-            <select ref={sourceSelect} className="live-report-select" aria-label="Published reports" value={selectedSourceId}
-              onChange={(event) => onSourceChange(event.target.value)}>
-              <option value="all">All Published Reports</option>
-              {reportSources.map((source) => (
-                <option key={source.id} value={source.id}>{source.name} ({source.ticketCount})</option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-const iconBtnStyle: React.CSSProperties = {
-  background: 'var(--ui-inset, #101f36)',
-  border: '1px solid var(--ui-border, #243650)',
-  color: 'var(--ui-secondary, #94a3b8)',
-  borderRadius: '8px',
-  padding: '6px 10px',
-  fontSize: '14px',
-  cursor: 'pointer',
-};
-
 function SectionDivider({ label }: { label: string }) {
   return <h2 className="analytics-section-title">{label}</h2>;
 }
 
-function RankingRow({ rank, label, value, comparison, width, color, selected, onClick }: {
-  rank: number;
+function RankingRow({ rank, label, initials, value, comparison, width, color, selected = false, disclosure, onClick }: {
+  rank?: number;
   label: string;
-  value: React.ReactNode;
-  comparison?: React.ReactNode;
+  initials?: string;
+  value: number | string;
+  comparison?: string;
   width: number;
   color: string;
-  selected: boolean;
+  selected?: boolean;
+  disclosure?: { expanded: boolean; controls: string };
   onClick: () => void;
 }) {
+  const isOverflow = rank === undefined;
   return (
-    <button type="button" className="analytics-ranking-row" aria-pressed={selected} onClick={onClick}>
-      <span className="analytics-ranking-index">{rank}</span>
-      <span className="analytics-ranking-main">
-        <span className="analytics-ranking-name">{label}</span>
-        <strong>{value}</strong>
-        {comparison && <span className="analytics-ranking-note">{comparison}</span>}
+    <button type="button" className={isOverflow ? 'analytics-ranking-row analytics-ranking-others' : 'analytics-ranking-row'}
+      style={{ '--ranking-accent': analyticsChartColor(color) } as React.CSSProperties}
+      aria-pressed={disclosure ? undefined : selected}
+      aria-expanded={disclosure?.expanded} aria-controls={disclosure?.controls} onClick={onClick}>
+      <span className="analytics-ranking-marker">
+        {isOverflow ? <ChevronDown size={14} aria-hidden="true" /> : <span className="analytics-ranking-index">{rank}</span>}
+        {initials && <span className="analytics-ranking-initials" aria-hidden="true">{initials}</span>}
       </span>
-      <span className="analytics-ranking-track" aria-hidden="true">
-        <span style={{ width: width + '%', backgroundColor: color }} />
+      <span className="analytics-ranking-main">
+        <span className="analytics-ranking-name">
+          {label}{disclosure && !isOverflow && <ChevronDown className="analytics-overflow-chevron" size={14} aria-hidden="true" />}
+        </span>
+        <span className="analytics-ranking-track" aria-hidden="true"><span style={{ width: `${width}%` }} /></span>
+      </span>
+      <span className="analytics-ranking-values">
+        <strong>{typeof value === 'number' ? value.toLocaleString() : value}</strong>
+        {comparison && <span className="analytics-ranking-note">{comparison}</span>}
       </span>
     </button>
   );
 }
 
-function TopTechniciansCard({ rankings, rankMode, onRankModeChange, onTechClick, activeTech, onClear }: {
+function RankingOverflow({ value, comparison, width, children }: {
+  value: number | string;
+  comparison?: string;
+  width: number;
+  children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const breakdownId = useId();
+
+  return (
+    <>
+      <RankingRow label="Others" value={value} comparison={comparison} width={width} color={OTHER_RANK_COLOR}
+        disclosure={{ expanded, controls: breakdownId }} onClick={() => setExpanded((previous) => !previous)} />
+      <div id={breakdownId} className="analytics-overflow-breakdown" hidden={!expanded}>{expanded && children}</div>
+    </>
+  );
+}
+
+function TopTechniciansCard({ rankings, rankMode, inactivityThreshold, onRankModeChange, onTechClick, activeTech, onClear }: {
   rankings: ReturnType<typeof computeTechnicianRankings>;
   rankMode: TechRankMode;
+  inactivityThreshold: number;
   onRankModeChange: (mode: TechRankMode) => void;
   onTechClick: (tech: string) => void;
   activeTech?: string;
   onClear?: () => void;
 }) {
-  const top = rankings.slice(0, 8);
-  const rankedValue = (row: (typeof top)[number]) =>
-    rankMode === 'resolved' ? row.resolved
-      : rankMode === 'assigned' ? row.assigned
-        : rankMode === 'resolutionRate' ? Math.round(row.resolutionRate ?? 0)
-          : row.noMovement7d;
-  const max = Math.max(...top.map(rankedValue), 1);
+  const top = rankings.slice(0, ANALYTICS_TOP_COUNT);
+  const others = rankings.slice(ANALYTICS_TOP_COUNT);
+  const isRate = rankMode === 'resolutionRate';
+  const rankedValue = (row: (typeof rankings)[number]) => {
+    switch (rankMode) {
+      case 'resolved': return row.resolved;
+      case 'assigned': return row.assigned;
+      case 'resolutionRate': return row.resolutionRate ?? 0;
+      case 'aging': return row.stagnantTickets;
+    }
+  };
+  const othersAssigned = others.reduce((sum, row) => sum + row.assigned, 0);
+  const othersResolved = others.reduce((sum, row) => sum + row.resolved, 0);
+  const othersValue = isRate
+    ? (othersAssigned ? othersResolved / othersAssigned * 100 : 0)
+    : others.reduce((sum, row) => sum + rankedValue(row), 0);
+  const max = isRate ? 100 : Math.max(othersValue, ...top.map(rankedValue), 1);
   const modeLabels: Record<TechRankMode, string> = {
-    resolved: 'Incidents resolved',
-    assigned: 'Incidents assigned',
-    resolutionRate: 'Resolution rate',
-    aging: 'Stagnant (7d+)',
-    avgResolution: 'Avg days',
+    resolved: 'incidents resolved',
+    assigned: 'incidents assigned',
+    resolutionRate: 'resolution rate',
+    aging: `stagnant incidents (${inactivityThreshold}d+)`,
   };
   const modeOptions = [
     { key: 'resolved', label: 'Resolved' },
@@ -499,9 +450,20 @@ function TopTechniciansCard({ rankings, rankMode, onRankModeChange, onTechClick,
     { key: 'resolutionRate', label: 'Rate' },
     { key: 'aging', label: 'Stagnant' },
   ] as const;
+  const renderRow = (row: (typeof rankings)[number]) => {
+    const value = rankedValue(row);
+    const initials = row.technician.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase();
+    return <RankingRow key={row.technician} rank={row.rank} label={row.technician}
+      initials={initials}
+      value={isRate ? formatPercentage(value, 100) : value}
+      width={value / max * 100}
+      selected={activeTech === row.technician}
+      color={TECHNICIAN_RANK_COLORS[(row.rank - 1) % TECHNICIAN_RANK_COLORS.length]}
+      onClick={() => onTechClick(row.technician)} />;
+  };
 
   return (
-    <section className="analytics-ranking-card" aria-label="Technician performance">
+    <section className="analytics-ranking-card" data-ranking="technicians" aria-label="Technician performance">
       <div className="analytics-ranking-heading">
         <div><h3 tabIndex={-1}>Top Technicians</h3><p>Ranked by {modeLabels[rankMode]}</p></div>
         <div className="analytics-ranking-tools">
@@ -514,47 +476,79 @@ function TopTechniciansCard({ rankings, rankMode, onRankModeChange, onTechClick,
           <AnalyticsClearButton onClear={onClear} />
         </div>
       </div>
-      {top.map((row, index) => {
-        const value = rankedValue(row);
-        return <RankingRow key={row.technician} rank={index + 1} label={row.technician}
-          value={rankMode === 'resolutionRate' ? value + '%' : value}
-          width={value > 0 ? Math.max(3, (value / max) * 100) : 0}
-          selected={activeTech?.toLowerCase() === row.technician.toLowerCase()}
-          color={analyticsChartColor(CHART_COLORS[rankMode === 'aging' ? 3 : 0])}
-          onClick={() => onTechClick(row.technician)} />;
-      })}
+      {top.map(renderRow)}
+      {others.length > 0 && (
+        <RankingOverflow key={rankMode} value={isRate ? formatPercentage(othersResolved, othersAssigned) : othersValue}
+          width={othersValue / max * 100}>{others.map(renderRow)}</RankingOverflow>
+      )}
+      {rankings.length === 0 && <p className="analytics-chart-empty">No matching incidents to rank.</p>}
     </section>
   );
 }
 
-function DepartmentRankingCard({ data, total, onDeptClick, activeDept, onClear }: {
+function formatPercentage(count: number, total: number) {
+  return total ? `${(count / total * 100).toFixed(1)}%` : '—';
+}
+
+function DepartmentRankingCard({ data, total, unassignedByTechnician, onDeptClick, activeDept, onClear }: {
   data: { label: string; value: number; ids?: string[] }[];
   total: number;
+  unassignedByTechnician: [string, number][];
   onDeptClick: (dept: string) => void;
   activeDept?: string;
   onClear?: () => void;
 }) {
-  const top = data.slice(0, 8);
-  const max = Math.max(...top.map(item => item.value), 1);
-  const grandTotal = total > 0 ? total : data.reduce((sum, item) => sum + item.value, 0) || 1;
+  const breakdownId = useId();
+  const [unassignedExpanded, setUnassignedExpanded] = useState(false);
+  const top = data.slice(0, ANALYTICS_TOP_COUNT);
+  const others = data.slice(ANALYTICS_TOP_COUNT);
+  const othersValue = others.reduce((sum, item) => sum + item.value, 0);
+  const max = Math.max(othersValue, ...top.map(item => item.value), 1);
+  const renderRow = (item: (typeof data)[number], index: number) => {
+    const unassigned = item.label === NOT_ASSIGNED_DEPARTMENT;
+    return (
+      <React.Fragment key={item.label}>
+        <RankingRow rank={index + 1} label={item.label} value={item.value}
+          comparison={formatPercentage(item.value, total)}
+          width={item.value / max * 100}
+          color={DEPARTMENT_RANK_COLORS[index % DEPARTMENT_RANK_COLORS.length]}
+          selected={activeDept === item.label}
+          disclosure={unassigned ? { expanded: unassignedExpanded, controls: breakdownId } : undefined}
+          onClick={unassigned ? () => setUnassignedExpanded((current) => !current) : () => onDeptClick(item.label)} />
+        {unassigned && (
+          <div id={breakdownId} className="analytics-overflow-breakdown" hidden={!unassignedExpanded}>
+            {unassignedExpanded && (
+              <>
+                <p className="analytics-ranking-note analytics-unassigned-heading">Incidents without a department, by technician</p>
+                <ul className="analytics-unassigned-list">
+                  {unassignedByTechnician.map(([technician, count]) => (
+                    <li key={technician}><span>{technician}</span><strong>{count.toLocaleString()}</strong></li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+      </React.Fragment>
+    );
+  };
 
   return (
     <section className="analytics-ranking-card" aria-label="Incidents by department">
       <div className="analytics-ranking-heading">
-        <div><h3 tabIndex={-1}>Incidents by Department</h3><p>Top 8 organizational units by volume</p></div>
+        <div><h3 tabIndex={-1}>Incidents by Department</h3><p>Ranked by incident volume</p></div>
         <div className="analytics-ranking-tools">
-          <span className="analytics-ranking-note">{data.length} departments</span>
+          <span className="analytics-department-count">{data.length.toLocaleString()} {data.length === 1 ? 'department' : 'departments'}</span>
           <AnalyticsClearButton onClear={onClear} />
         </div>
       </div>
-      {top.map((item, index) => (
-        <RankingRow key={item.label} rank={index + 1} label={item.label} value={item.value}
-          comparison={((item.value / grandTotal) * 100).toFixed(1) + '%'}
-          width={Math.max(3, (item.value / max) * 100)}
-          color={analyticsChartColor(CHART_COLORS[0])}
-          selected={activeDept?.toLowerCase() === item.label.toLowerCase()}
-          onClick={() => onDeptClick(item.label)} />
-      ))}
+      {top.map(renderRow)}
+      {others.length > 0 && (
+        <RankingOverflow value={othersValue} comparison={formatPercentage(othersValue, total)} width={othersValue / max * 100}>
+          {others.map((item, index) => renderRow(item, top.length + index))}
+        </RankingOverflow>
+      )}
+      {data.length === 0 && <p className="analytics-chart-empty">No matching incidents to rank.</p>}
     </section>
   );
 }

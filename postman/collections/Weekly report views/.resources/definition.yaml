@@ -1,0 +1,8 @@
+$kind: collection
+name: Weekly report views
+description: Checks aggregate IR and SR views on a published Weekly report with two known test tickets.
+variables:
+  baseUrl: http://127.0.0.1:4328
+  reportPeriod: IR and SR test period
+  incidentId: IR-301
+  serviceRequestId: SR-302

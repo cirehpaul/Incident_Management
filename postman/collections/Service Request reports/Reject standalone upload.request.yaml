@@ -1,0 +1,19 @@
+$kind: http-request
+order: 2000
+url: '{{baseUrl}}/api/admin/service-request-reports'
+method: POST
+headers:
+  Cookie: 'smac_admin_session={{adminSession}}'
+  Origin: '{{baseUrl}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: '{}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Standalone uploads are redirected to Monthly Review', () => {
+        pm.response.to.have.status(400);
+        pm.expect(pm.response.json().error).to.include('Monthly Review');
+      });

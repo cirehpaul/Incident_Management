@@ -18,7 +18,7 @@ export function ReportResultHeader({ title, icon, headingLevel = 1, className, p
         <span className="report-result-icon" aria-hidden="true">{icon}</span>
         <div className="report-result-title">
           <Heading id={id}>{title}</Heading>
-          {periodLabel && <span className="report-result-period">{periodLabel}</span>}
+          {!periodControl && periodLabel && <span className="report-result-period">{periodLabel}</span>}
         </div>
       </div>
       {periodControl}

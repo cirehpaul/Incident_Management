@@ -1,0 +1,10 @@
+$kind: collection
+name: Monthly report years
+description: Checks the admin year picker against a local CORE instance. Use a test admin session and set the expected range and response status for the target report archive.
+variables:
+  baseUrl: http://127.0.0.1:4328
+  adminSession: ''
+  lastYear: '2030'
+  canAddNextYear: 'false'
+  requestedYear: '2031'
+  expectedStatus: '409'

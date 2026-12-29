@@ -2,6 +2,7 @@
 import type { Incident } from '@/types/incident';
 import { saveReport } from '@/lib/storage/report-storage';
 import { persistServerAgingReport } from '@/lib/api/client';
+import { getAutomaticRemarksTeam } from './calculator';
 
 export function createAgingReportId(): string {
   return `aging-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -26,7 +27,7 @@ export function carryForwardAgingRemarks(table: RemarksTableData, history: Aging
       return previous ? {
         ...row,
         department: previous.department,
-        responsibleOrDependency: previous.responsibleOrDependency,
+        responsibleOrDependency: getAutomaticRemarksTeam(row.category) ?? previous.responsibleOrDependency,
         recentUpdate: previous.recentUpdate,
         lastUpdated: previous.lastUpdated,
         updatedBy: previous.updatedBy,
@@ -51,6 +52,7 @@ export async function saveAgingSnapshot(
       ...remarks,
       rows: remarks.rows.map(row => ({
         ...row,
+        responsibleOrDependency: getAutomaticRemarksTeam(row.category) ?? row.responsibleOrDependency,
         ...(row.isUnsaved ? { lastUpdated: now, updatedBy: author } : {}),
         isUnsaved: false,
       })),

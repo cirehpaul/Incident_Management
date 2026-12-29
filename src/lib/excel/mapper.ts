@@ -1,10 +1,13 @@
 ﻿import type { RawIncidentRow, ColumnMapping, Incident } from '@/types/incident';
 import { toValidDate } from '@/lib/aging/calculator';
+import { getAutomaticServiceRequestTechnician } from '@/lib/report/request-kind';
 import { isStatusOverdue } from '@/lib/sla/status';
 
 
 export function autoDetectMapping(columns: string[]): Partial<ColumnMapping> {
   const mapping: Partial<ColumnMapping> = {};
+  const affectedDepartment = columns.find(column => /^affected\s+client\s*\/\s*department:?$/i.test(column.trim()));
+  if (affectedDepartment) mapping.department = affectedDepartment;
 
   const matchers: { field: keyof ColumnMapping; patterns: RegExp[] }[] = [
     { field: 'requestId', patterns: [/^(?:(?:request|incident|ticket|ir)[\s_-]*)?id$/i, /^sr[\s_-]*no\.?$/i] },
@@ -20,7 +23,7 @@ export function autoDetectMapping(columns: string[]): Partial<ColumnMapping> {
     { field: 'subCategory', patterns: [/sub\s*category/i, /^subcategory$/i, /sub-category/i, /sub_category/i] },
     { field: 'item', patterns: [/^item$/i, /^items$/i, /item\s*name/i, /asset\s*item/i, /^item\s*description$/i] },
     { field: 'department', patterns: [/department/i, /^dept$/i, /^dept\b/i] },
-    { field: 'requester', patterns: [/requester/i, /requested\s*by/i, /caller/i, /reported\s*by/i] },
+    { field: 'requester', patterns: [/requester/i, /requested\s*by/i, /^created\s*by$/i, /caller/i, /reported\s*by/i] },
     { field: 'description', patterns: [/^description$/i, /incident\s*description/i, /^subject$/i, /^summary$/i, /short\s*description/i, /^details$/i] },
     { field: 'recentUpdate', patterns: [/^recent\s*update/i, /^latest\s*update/i, /^remarks$/i, /^update$/i, /^notes$/i] },
   ];
@@ -66,9 +69,6 @@ export function mapRowToIncident(
   }
 
   const technician = String(row[mapping.technician] || '').trim();
-  if (!technician) {
-    warnings.push('Missing Technician');
-  }
 
   const category = String(row[mapping.category] || '').trim();
   if (!category) {
@@ -132,6 +132,8 @@ export function mapRowToIncident(
     rawResolutionStatus,
     rawData: row,
   };
+
+  if (!technician && !getAutomaticServiceRequestTechnician(incident)) warnings.unshift('Missing Technician');
 
   return { incident, errors, warnings };
 }

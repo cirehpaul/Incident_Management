@@ -2,23 +2,27 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { BarChart3, Check, ClipboardList, Clock3, FileCheck2, Maximize, Minimize, Search, X, ArrowDown, ArrowUp } from 'lucide-react';
-import type { Incident } from '@/types/incident';
-import type { MonthlyReportData } from '@/types/monthly';
+import type { Incident, RequestKind } from '@/types/incident';
+import type { MonthlyReportData, MonthlyTechnicianSLA } from '@/types/monthly';
 import {
-  ALL_TICKETS_COLUMNS, CLOSED_TICKETS_COLUMNS, FIRST_RESPONSE_COLUMNS,
-  getIncidentMonthlyValue as getRawValue, ROOT_CAUSE_TYPES,
+  ALL_TICKETS_COLUMNS, CLOSED_TICKETS_COLUMNS, FIRST_RESPONSE_COLUMNS, MONTHLY_REQUEST_COLUMNS,
+  getIncidentMonthlyValue as getRawValue, isLateFilingColumn, ROOT_CAUSE_TYPES,
 } from '@/types/monthly';
-import { filterAcceptableFirstResponse } from '@/lib/monthly/calculator';
+import { filterAcceptableFirstResponse, monthlyTechnicianBreakdown, MONTHLY_DEFAULT_TECHNICIANS } from '@/lib/monthly/calculator';
 import { getRootCauseOptions, type MonthlyRootCauseField } from '@/lib/monthly/root-cause';
 import { isMonthlyClosedTicket } from '@/lib/monthly/ticket-status';
 import { generateMonthlyRemarks } from '@/lib/monthly/remarks';
 import { ExecutiveRemarksCard } from '@/components/monthly/ExecutiveRemarksCard';
 import { ArchiveReportButton } from '@/components/report/ArchiveReportButton';
+import { getTechnician } from '@/lib/monthly/technician';
 import { ReportTicketActions } from '@/components/report/ReportTicketActions';
+import type { TransferToSRHandler } from '@/components/report/TransferToSRForm';
 import { ReportImageExport } from '@/components/report/ReportImageExport';
 import { ReportResultHeader } from '@/components/report/ReportResultHeader';
 import { RequestIdLink } from '@/components/report/RequestIdLink';
-import { SLAMetricHeading } from '@/components/report/SLATableLabels';
+import { ReportTeamDisclosure, SLAMetricHeading, SLAPassRate } from '@/components/report/SLATableLabels';
+import { SLA_PASS_RATE_TARGET } from '@/types/sla';
+import { ECS_SDS, ECS_ISS, ECS_HRAD, SDS_UNCLASSIFIED, ISS_UNCLASSIFIED, type ReportTeamParent } from '@/lib/report/team-groups';
 
 interface MonthlyReportTableProps {
   data: MonthlyReportData;
@@ -27,7 +31,9 @@ interface MonthlyReportTableProps {
   isAdmin?: boolean;
   onUpdateIncident?: (requestId: string, field: MonthlyRootCauseField, value: string) => void;
   onAddAcceptableFR?: (requestId: string) => void;
-  onDeleteIncident?: (requestId: string) => void;
+  requestKind?: RequestKind;
+  onTransferToSR?: TransferToSRHandler;
+  onTransferIncident?: (requestId: string, technician: string) => void;
   onSaveReport?: () => void | Promise<void>;
   onSaveChanges?: () => Promise<void>;
   isArchived?: boolean;
@@ -39,25 +45,34 @@ interface MonthlyReportTableProps {
   periodControl?: React.ReactNode;
 }
 
-type TabId = 'sla-dashboard' | 'all-tickets' | 'closed-tickets' | 'first-response' | 'powerbi';
-type Drilldown = MonthlyReportTableProps['onCellClick'];
+const POWER_BI_TABS = [
+  {
+    id: 'powerbi',
+    label: 'Monthly Power BI Dashboard',
+    iframeTitle: 'Monthly Incident Report',
+    src: 'https://app.powerbi.com/view?r=eyJrIjoiMGMwZjQ2MzItODg0NS00YzhhLThjZTAtYTk1OGI1Y2MzMDRiIiwidCI6IjA0MjUwYzE0LTBiNzAtNGY5Zi04Yzg3LWU5OGZiOTM0NjI4ZiIsImMiOjEwfQ%3D%3D',
+  },
+  {
+    id: 'triannual-powerbi',
+    label: 'Triannual Power BI Dashboard',
+    iframeTitle: '1st Triannual Incident Report 1.5',
+    src: 'https://app.powerbi.com/view?r=eyJrIjoiYTIyNmIxYmItMmRlOS00OGMzLWI1YjMtNDZmOTAyNzI1MjhhIiwidCI6IjA0MjUwYzE0LTBiNzAtNGY5Zi04Yzg3LWU5OGZiOTM0NjI4ZiIsImMiOjEwfQ%3D%3D',
+  },
+] as const;
 
-const technicianColumns = ['Total # of IRs', 'Failed', 'Passed', 'SLA Pass Rate'];
+type TabId = 'sla-dashboard' | 'all-tickets' | 'closed-tickets' | 'first-response' | typeof POWER_BI_TABS[number]['id'];
+type Drilldown = MonthlyReportTableProps['onCellClick'];
+const EMPTY_INCIDENTS: Incident[] = [];
+
+const technicianColumns = [
+  { label: 'Failed', className: 'monthly-failed-heading' },
+  { label: 'Passed', className: 'sla-passed-heading' },
+  { label: 'SLA Pass Rate', className: 'monthly-rate-heading' },
+];
 
 function TicketCount({ count, ids, label, onOpen }: { count: number; ids: string[]; label: string; onOpen?: Drilldown }) {
   if (!count || !onOpen || !ids?.length) return <span>{count}</span>;
   return <button type="button" className="monthly-count-link" onClick={() => onOpen(label, ids)} aria-label={`${label}: ${count} tickets`} title={`View ${count} tickets`}>{count}</button>;
-}
-
-function RateBadge({ rate, target, emptyLabel = 'N/A' }: { rate: number | null; target: number; emptyLabel?: string }) {
-  const state = rate === null ? 'empty' : rate >= target ? 'met' : rate >= 70 ? 'warning' : 'below';
-  const value = rate === null ? emptyLabel : `${rate.toFixed(2)}%`;
-  const status = rate === null ? 'No tickets to evaluate' : `${rate >= target ? 'Target met' : 'Below target'} (${target}%)`;
-  return (
-    <span className={`monthly-rate monthly-rate--${state}`} title={status} aria-label={`${value}: ${status}`}>
-      {value}
-    </span>
-  );
 }
 
 function EditableRevisedCell({ value, requestId, field, currentType, saving, onSave }: {
@@ -92,16 +107,37 @@ function EditableRevisedCell({ value, requestId, field, currentType, saving, onS
   );
 }
 
-function MonthlySLADashboard({ data, onCellClick }: { data: MonthlyReportData; onCellClick?: Drilldown }) {
+function MonthlySLADashboard({ data, incidents, onCellClick }: { data: MonthlyReportData; incidents: Incident[]; onCellClick?: Drilldown }) {
+  const [expanded, setExpanded] = useState<Partial<Record<ReportTeamParent, boolean>>>({});
   const kpiPanelRef = useRef<HTMLDivElement>(null);
   const technicianSlaPanelRef = useRef<HTMLDivElement>(null);
   const fr = data.kpis.find(k => k.label.toLowerCase().includes('response'));
   const rt = data.kpis.find(k => k.label.toLowerCase().includes('resolution'));
-  const frTarget = fr?.targetPercent ?? 85;
-  const rtTarget = rt?.targetPercent ?? 85;
   const totals = data.technicianTotals;
-  const remarks = useMemo(() => generateMonthlyRemarks(data.kpis, data.technicianSLA, totals), [data.kpis, data.technicianSLA, totals]);
+  const { rows: technicians, children: sdsSubteams, issChildren, hradChildren } = useMemo(() => monthlyTechnicianBreakdown(data.technicianSLA, incidents), [data.technicianSLA, incidents]);
+  const groups = { [ECS_SDS]: sdsSubteams, [ECS_ISS]: issChildren, [ECS_HRAD]: hradChildren };
+  const remarks = useMemo(() => generateMonthlyRemarks(
+    data.kpis.map((kpi) => ({ ...kpi, targetPercent: SLA_PASS_RATE_TARGET })), technicians, totals,
+  ), [data.kpis, technicians, totals]);
   const filenamePeriod = (data.reportPeriod || 'monthly').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+  function renderTechnician(row: MonthlyTechnicianSLA, parent?: ReportTeamParent) {
+    const child = parent !== undefined && row.technician !== parent;
+    return (
+      <tr key={row.technician} className={child ? 'report-subteam-row' : undefined}>
+        <th scope="row">{parent && !child ? <ReportTeamDisclosure name={row.technician} expanded={Boolean(expanded[parent])}
+          onToggle={() => setExpanded((open) => ({ ...open, [parent]: !open[parent] }))} /> : row.technician}</th>
+        <td><TicketCount count={row.frTotal} ids={row.frTotalIds} label={`${row.technician} — Total Tickets`} onOpen={onCellClick} /></td>
+        <td className={row.frFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={row.frFailed} ids={row.frFailedIds} label={`${row.technician} — First Response — Failed`} onOpen={onCellClick} /></td>
+        <td data-sla-passed={row.frPassed > 0}><TicketCount count={row.frPassed} ids={row.frPassedIds} label={`${row.technician} — First Response — Passed`} onOpen={onCellClick} /></td>
+        <td><SLAPassRate rate={row.frPassRate} className="monthly-rate" emptyLabel="-" /></td>
+        <td className={row.rtFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={row.rtFailed} ids={row.rtFailedIds} label={`${row.technician} — Resolution Response — Failed`} onOpen={onCellClick} /></td>
+        <td data-sla-passed={row.rtPassed > 0}><TicketCount count={row.rtPassed} ids={row.rtPassedIds} label={`${row.technician} — Resolution Response — Passed`} onOpen={onCellClick} /></td>
+        <td><SLAPassRate rate={row.rtPassRate} className="monthly-rate" emptyLabel="-" /></td>
+      </tr>
+    );
+  }
+
 
   return (
     <div className="monthly-sla-content">
@@ -126,7 +162,7 @@ function MonthlySLADashboard({ data, onCellClick }: { data: MonthlyReportData; o
         />
       </div>
       <div
-        style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}
+         style={{ display: 'flex', flexDirection: 'column', gap: 'var(--report-panel-gap)' }}
       >
         <div ref={kpiPanelRef} className="monthly-report-scroll monthly-summary-scroll" role="region" aria-label="Monthly KPI results table" tabIndex={0}>
           <table className="monthly-summary-table monthly-paper-table">
@@ -141,7 +177,7 @@ function MonthlySLADashboard({ data, onCellClick }: { data: MonthlyReportData; o
             <thead><tr>
               <th scope="colgroup" colSpan={2}>KPI</th>
               <th scope="col">Count of Passed</th>
-              <th scope="col">Total IRs</th>
+              <th scope="col">Total Tickets</th>
               <th scope="col">Percentage Value Result</th>
             </tr></thead>
             <tbody>{data.kpis.map(kpi => {
@@ -151,10 +187,10 @@ function MonthlySLADashboard({ data, onCellClick }: { data: MonthlyReportData; o
               return (
                 <tr key={kpi.label}>
                   <th scope="row">{kpi.label}</th>
-                  <td className="monthly-kpi-target">{kpi.targetPercent}%</td>
+                  <td className="monthly-kpi-target">{SLA_PASS_RATE_TARGET}%</td>
                   <td><TicketCount count={kpi.countOfPassed} ids={passedIds} label={`${kpi.label} — Passed`} onOpen={onCellClick} /></td>
                   <td><TicketCount count={kpi.totalIRs} ids={totalIds} label={`${kpi.label} — Total`} onOpen={onCellClick} /></td>
-                  <td className="monthly-result-value"><RateBadge rate={kpi.totalIRs ? kpi.percentageResult : null} target={kpi.targetPercent} emptyLabel="0.00%" /></td>
+                  <td className="monthly-result-value"><SLAPassRate rate={kpi.totalIRs ? kpi.percentageResult : null} className="monthly-rate" emptyLabel="-" /></td>
                 </tr>
               );
             })}</tbody>
@@ -163,63 +199,50 @@ function MonthlySLADashboard({ data, onCellClick }: { data: MonthlyReportData; o
 
         <div ref={technicianSlaPanelRef} className="monthly-report-scroll monthly-technician-scroll" role="region" aria-label="Technician SLA performance table" tabIndex={0}>
           <table className="monthly-technician-table monthly-paper-table">
-            <caption className="monthly-sr-only">First-response and resolution totals and pass rates by technician</caption>
+            <caption className="monthly-sr-only">Ticket totals and SLA results by technician</caption>
             <colgroup>
               <col style={{ width: '20%' }} />
               <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '10%' }} />
             </colgroup>
+            <colgroup><col /><col /><col /></colgroup>
+            <colgroup><col /><col /><col /></colgroup>
             <thead>
               <tr>
-                <td className="monthly-technician-corner" />
-                <th scope="colgroup" colSpan={4} className="monthly-fr-group">
+                <th scope="col" rowSpan={2} className="monthly-technician-heading">Technician</th>
+                <th scope="col" rowSpan={2}>Total Tickets</th>
+                <th scope="colgroup" colSpan={3} className="monthly-fr-group">
                   <SLAMetricHeading metric="response" />
                 </th>
-                <th scope="colgroup" colSpan={4} className="monthly-rt-group">
+                <th scope="colgroup" colSpan={3} className="monthly-rt-group">
                   <SLAMetricHeading metric="resolution" />
                 </th>
               </tr>
               <tr>
-                <th scope="col" className="monthly-technician-heading">Technician</th>
-                {['fr', 'rt'].flatMap(group => technicianColumns.map(label => (
-                  <th key={`${group}-${label}`} scope="col" className={label === 'Failed' ? 'monthly-failed-heading' : label === 'SLA Pass Rate' ? 'monthly-rate-heading' : undefined}>
+                {['fr', 'rt'].flatMap(group => technicianColumns.map(({ label, className }) => (
+                  <th key={`${group}-${label}`} scope="col" className={className}>
                     {label}
                   </th>
                 )))}
               </tr>
             </thead>
             <tbody>
-              {data.technicianSLA.map(row => (
-                <tr key={row.technician}>
-                  <th scope="row">{row.technician}</th>
-                  <td><TicketCount count={row.frTotal} ids={row.frTotalIds} label={`${row.technician} — First Response — Total`} onOpen={onCellClick} /></td>
-                  <td className={row.frFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={row.frFailed} ids={row.frFailedIds} label={`${row.technician} — First Response — Failed`} onOpen={onCellClick} /></td>
-                  <td data-sla-passed={row.frPassed > 0}><TicketCount count={row.frPassed} ids={row.frPassedIds} label={`${row.technician} — First Response — Passed`} onOpen={onCellClick} /></td>
-                  <td><RateBadge rate={row.frPassRate} target={frTarget} /></td>
-                  <td><TicketCount count={row.rtTotal} ids={row.rtTotalIds} label={`${row.technician} — Resolution — Total`} onOpen={onCellClick} /></td>
-                  <td className={row.rtFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={row.rtFailed} ids={row.rtFailedIds} label={`${row.technician} — Resolution — Failed`} onOpen={onCellClick} /></td>
-                  <td data-sla-passed={row.rtPassed > 0}><TicketCount count={row.rtPassed} ids={row.rtPassedIds} label={`${row.technician} — Resolution — Passed`} onOpen={onCellClick} /></td>
-                  <td><RateBadge rate={row.rtPassRate} target={rtTarget} /></td>
-                </tr>
-              ))}
-              {!data.technicianSLA.length && <tr><td colSpan={9} className="monthly-empty">No technician data for this period.</td></tr>}
+              {technicians.flatMap((row) => {
+                const parent = row.technician === ECS_SDS || row.technician === ECS_ISS || row.technician === ECS_HRAD ? row.technician : undefined;
+                return [renderTechnician(row, parent), ...(parent && expanded[parent] ? groups[parent]
+                  .filter((team) => team.technician !== SDS_UNCLASSIFIED && team.technician !== ISS_UNCLASSIFIED)
+                  .map((team) => renderTechnician(team, parent)) : [])];
+              })}
+              {!technicians.length && <tr><td colSpan={8} className="monthly-empty">No technician data for this period.</td></tr>}
             </tbody>
             <tfoot><tr>
               <th scope="row">Total</th>
-              <td><TicketCount count={totals.frTotal} ids={totals.frTotalIds} label="Total — First Response — Total" onOpen={onCellClick} /></td>
+              <td><TicketCount count={totals.frTotal} ids={totals.frTotalIds} label="Total Tickets" onOpen={onCellClick} /></td>
               <td className={totals.frFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={totals.frFailed} ids={totals.frFailedIds} label="Total — First Response — Failed" onOpen={onCellClick} /></td>
               <td data-sla-passed={totals.frPassed > 0}><TicketCount count={totals.frPassed} ids={totals.frPassedIds} label="Total — First Response — Passed" onOpen={onCellClick} /></td>
-              <td><RateBadge rate={totals.frPassRate} target={frTarget} /></td>
-              <td><TicketCount count={totals.rtTotal} ids={totals.rtTotalIds} label="Total — Resolution — Total" onOpen={onCellClick} /></td>
-              <td className={totals.rtFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={totals.rtFailed} ids={totals.rtFailedIds} label="Total — Resolution — Failed" onOpen={onCellClick} /></td>
-              <td data-sla-passed={totals.rtPassed > 0}><TicketCount count={totals.rtPassed} ids={totals.rtPassedIds} label="Total — Resolution — Passed" onOpen={onCellClick} /></td>
-              <td><RateBadge rate={totals.rtPassRate} target={rtTarget} /></td>
+              <td><SLAPassRate rate={totals.frPassRate} className="monthly-rate" emptyLabel="-" /></td>
+              <td className={totals.rtFailed > 0 ? 'monthly-failed-count' : ''}><TicketCount count={totals.rtFailed} ids={totals.rtFailedIds} label="Total — Resolution Response — Failed" onOpen={onCellClick} /></td>
+              <td data-sla-passed={totals.rtPassed > 0}><TicketCount count={totals.rtPassed} ids={totals.rtPassedIds} label="Total — Resolution Response — Passed" onOpen={onCellClick} /></td>
+              <td><SLAPassRate rate={totals.rtPassRate} className="monthly-rate" emptyLabel="-" /></td>
             </tr></tfoot>
           </table>
         </div>
@@ -291,7 +314,7 @@ function EnhancedTicketGrid({
                   aria-sort={sortCol === col ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}
                 >
                   <button type="button" className="monthly-sort-button" onClick={() => { if (sortCol === col) setSortDir(dir => dir === 'asc' ? 'desc' : 'asc'); else { setSortCol(col); setSortDir('asc'); } setCurrentPage(1); }}>
-                    {col.replace(/\n/g, ' ')}{sortCol === col && (sortDir === 'asc' ? <ArrowUp size={14} aria-hidden="true" /> : <ArrowDown size={14} aria-hidden="true" />)}
+                    {isLateFilingColumn(col) ? 'Late Filing' : col.replace(/\n/g, ' ')}{sortCol === col && (sortDir === 'asc' ? <ArrowUp size={14} aria-hidden="true" /> : <ArrowDown size={14} aria-hidden="true" />)}
                   </button>
                 </th>
               );
@@ -335,7 +358,7 @@ function EnhancedTicketGrid({
   );
 }
 
-function PowerBIReport() {
+function PowerBIReport({ label, iframeTitle, src }: typeof POWER_BI_TABS[number]) {
   const panel = useRef<HTMLElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isViewportExpanded, setIsViewportExpanded] = useState(false);
@@ -379,7 +402,7 @@ function PowerBIReport() {
   return (
     <section ref={panel} className="monthly-panel monthly-powerbi" data-viewport-expanded={isViewportExpanded}>
       <div className="monthly-panel-heading">
-        <h3>Power BI SLA report</h3>
+        <h3>{label}</h3>
         <button type="button" className="monthly-secondary-button monthly-powerbi-fullscreen" onClick={toggleFullscreen}>
           {isExpanded ? <Minimize size={16} aria-hidden="true" /> : <Maximize size={16} aria-hidden="true" />}
           {isExpanded ? 'Exit full screen' : 'Full screen'}
@@ -387,8 +410,8 @@ function PowerBIReport() {
       </div>
       <div className="monthly-powerbi-frame">
         <iframe
-          title="Monthly Incident Report"
-          src="https://app.powerbi.com/view?r=eyJrIjoiMGMwZjQ2MzItODg0NS00YzhhLThjZTAtYTk1OGI1Y2MzMDRiIiwidCI6IjA0MjUwYzE0LTBiNzAtNGY5Zi04Yzg3LWU5OGZiOTM0NjI4ZiIsImMiOjEwfQ%3D%3D"
+          title={iframeTitle}
+          src={src}
           allowFullScreen
         />
       </div>
@@ -398,13 +421,14 @@ function PowerBIReport() {
 
 export function MonthlyReportTable({
   data, onCellClick, routedIncidents, isAdmin = false, isPublicView = false, periodControl, headingLevel, exportAction,
-  onUpdateIncident, onAddAcceptableFR, onDeleteIncident, onSaveReport, onSaveChanges,
+  onUpdateIncident, onAddAcceptableFR, onTransferToSR, onTransferIncident, requestKind, onSaveReport, onSaveChanges,
   isArchived = false, saving = false, saveError,
 }: MonthlyReportTableProps) {
-  const [activeTab, setActiveTab] = useState<TabId>('sla-dashboard');
+  const [selectedTab, setActiveTab] = useState<TabId>('sla-dashboard');
+  const activeTab = requestKind === 'sr' && POWER_BI_TABS.some(({ id }) => id === selectedTab) ? 'sla-dashboard' : selectedTab;
   const tabsId = useId();
   const tabButtons = useRef<(HTMLButtonElement | null)[]>([]);
-  const allIncidents = routedIncidents?.length ? routedIncidents : data.allTickets;
+  const allIncidents = routedIncidents?.length ? routedIncidents : data.allTickets ?? EMPTY_INCIDENTS;
   const acceptableFR = useMemo(() => filterAcceptableFirstResponse(allIncidents), [allIncidents]);
   const saveChanges = isAdmin && !isPublicView && onSaveChanges && (
     <button type="button" className="report-save-button" onClick={onSaveChanges}
@@ -418,43 +442,37 @@ export function MonthlyReportTable({
     { id: 'all-tickets' as const, label: 'All tickets', count: allIncidents.length, Icon: ClipboardList },
     { id: 'closed-tickets' as const, label: 'Closed tickets', count: data.closedTickets.length, Icon: FileCheck2 },
     { id: 'first-response' as const, label: 'Acceptable first response', count: acceptableFR.length, Icon: Clock3 },
-    { id: 'powerbi' as const, label: 'Power BI dashboard', count: null, Icon: BarChart3 },
+    ...(requestKind === 'sr' ? [] : POWER_BI_TABS).map((tab) => ({ ...tab, count: null, Icon: BarChart3 })),
   ];
 
   return (
     <div className="monthly-report-module" id="monthly-report-canvas" data-public-view={isPublicView} data-active-tab={activeTab}>
-      {isPublicView ? <header className="monthly-module-header">
-        <div className="monthly-module-heading">
-          <span className="monthly-module-icon" aria-hidden="true">📊</span>
-          <div className="monthly-module-title">
-            <h2>Monthly SLA Report</h2>
-            {!periodControl && <span className="monthly-period">{data.reportPeriod || 'Monthly review'}</span>}
-          </div>
-        </div>
-        {periodControl}
-      </header> : (
-        <ReportResultHeader
-          title="Monthly SLA Report"
-          icon="📊"
-          headingLevel={headingLevel}
-          periodLabel={data.reportPeriod}
-          actions={isAdmin && (
-            <>
-              {onSaveReport && <ArchiveReportButton onArchive={onSaveReport} saving={saving} archived={isArchived} />}
-              {exportAction}
-            </>
-          )}
-        />
-      )}
+      <ReportResultHeader
+        className="monthly-module-header"
+        title={requestKind ? `Monthly ${requestKind.toUpperCase()} SLA Report` : 'Monthly SLA Report'}
+        icon="📊"
+        headingLevel={isPublicView ? 2 : headingLevel}
+        periodControl={periodControl}
+        periodLabel={data.reportPeriod || (isPublicView ? 'Monthly review' : undefined)}
+        actions={isAdmin && !isPublicView && (
+          <>
+            {onSaveReport && <ArchiveReportButton onArchive={onSaveReport} saving={saving} archived={isArchived} />}
+            {exportAction}
+          </>
+        )}
+      />
       {saveError && activeTab !== 'all-tickets' && <p className="monthly-error" role="alert">{saveError}</p>}
-      {isAdmin && !isPublicView && (onAddAcceptableFR || onDeleteIncident) && (
+      {isAdmin && !isPublicView && (onAddAcceptableFR || onTransferToSR || onTransferIncident) && (
         <ReportTicketActions
           incidents={allIncidents}
           failedIds={data.technicianTotals.frFailedIds}
           reportName="monthly report"
           busy={saving}
           onApprove={onAddAcceptableFR}
-          onDelete={onDeleteIncident}
+          onTransferToSR={requestKind === 'sr' ? undefined : onTransferToSR}
+          onTransfer={onTransferIncident}
+          getTechnician={getTechnician}
+          technicians={[...MONTHLY_DEFAULT_TECHNICIANS, ...(data.teamOrder ?? [])]}
         />
       )}
       <div className="monthly-module-tabs" role="tablist" aria-label="Monthly report sections">
@@ -472,19 +490,19 @@ export function MonthlyReportTable({
       </div>
       {tabs.map(tab => <div key={tab.id} role="tabpanel" id={`${tabsId}-panel-${tab.id}`} aria-labelledby={`${tabsId}-${tab.id}`} hidden={activeTab !== tab.id} tabIndex={0}>
         {activeTab === tab.id && <>
-          {tab.id === 'sla-dashboard' && <MonthlySLADashboard data={data} onCellClick={onCellClick} />}
+          {tab.id === 'sla-dashboard' && <MonthlySLADashboard data={data} incidents={allIncidents} onCellClick={onCellClick} />}
           {tab.id === 'all-tickets' && (
-            <EnhancedTicketGrid incidents={allIncidents} columns={ALL_TICKETS_COLUMNS} title="All incidents"
+            <EnhancedTicketGrid incidents={allIncidents} columns={requestKind === 'sr' ? MONTHLY_REQUEST_COLUMNS : ALL_TICKETS_COLUMNS} title={requestKind === 'sr' ? 'All service requests' : 'All incidents'}
               emptyMessage="No tickets found for this period." isAdmin={isAdmin && !isPublicView}
               onUpdateIncident={onUpdateIncident} saveAction={saveChanges} saveError={saveError} saving={saving} />
           )}
           {tab.id === 'closed-tickets' && (
-            <EnhancedTicketGrid incidents={data.closedTickets} columns={CLOSED_TICKETS_COLUMNS} title="Closed incidents" emptyMessage="No closed tickets found for this period." isAdmin={isAdmin && !isPublicView} onUpdateIncident={onUpdateIncident} />
+            <EnhancedTicketGrid incidents={data.closedTickets} columns={requestKind === 'sr' ? MONTHLY_REQUEST_COLUMNS : CLOSED_TICKETS_COLUMNS} title={requestKind === 'sr' ? 'Closed service requests' : 'Closed incidents'} emptyMessage="No closed tickets found for this period." isAdmin={isAdmin && !isPublicView} onUpdateIncident={onUpdateIncident} />
           )}
           {tab.id === 'first-response' && (
             <EnhancedTicketGrid incidents={acceptableFR} columns={FIRST_RESPONSE_COLUMNS} title="Acceptable first response" emptyMessage="No accepted first-response exceptions for this period." isAdmin={isAdmin && !isPublicView} onUpdateIncident={onUpdateIncident} acceptable />
           )}
-          {tab.id === 'powerbi' && <PowerBIReport />}
+          {'src' in tab && <PowerBIReport {...tab} />}
         </>}
       </div>)}
     </div>

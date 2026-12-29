@@ -54,19 +54,33 @@ const restored = JSON.parse(JSON.stringify(data));
 const loaded = agingReducer(agingInitialState, { type: 'LOAD_STORED_REPORT', data: restored });
 assert.deepEqual(loaded.previousWeekAging, extracted);
 const html = renderToStaticMarkup(React.createElement(AgingReportTable, { data: restored, isPublicView: true }));
-assert.equal((html.match(/class="aging-sla-rate-cell" data-period="current"/g) || []).length, 14);
-assert.equal((html.match(/class="aging-sla-rate-cell" data-period="previous"/g) || []).length, 14);
+assert.equal((html.match(/class="aging-sla-rate-cell" data-period="current"/g) || []).length, 12);
+assert.equal((html.match(/class="aging-sla-rate-cell" data-period="previous"/g) || []).length, 12);
 assert.match(html, /This week<\/th>/);
 assert.match(html, /Last week<\/th>/);
 const comparisonTable = html.match(/<table class="aging-sla-comparison-table"[\s\S]*?<\/table>/)[0];
 assert.equal((comparisonTable.match(/colSpan="4"/g) || []).length, 2);
+assert.equal((comparisonTable.match(/>Total Tickets<\/th>/g) || []).length, 1);
+assert.match(comparisonTable, /Technician<\/th><th rowspan="2" scope="col" role="columnheader">Total Tickets<\/th>/);
+const totalsRow = comparisonTable.match(/<tfoot\b[\s\S]*?<\/tfoot>/)[0];
+assert.equal((totalsRow.match(/data-label="Total Tickets">29<\/td>/g) || []).length, 1);
+for (const period of ['current', 'previous']) {
+  const missingRate = new RegExp('class="aging-sla-rate-cell" data-period="' + period +
+    '"[^>]*><span class="sla-missing-rate"><span class="sla-missing-rate-dash" aria-hidden="true">—</span><em class="sla-missing-rate-label">No ticket file\\.</em>');
+  assert.match(comparisonTable, missingRate);
+}
+assert.equal((html.match(/No ticket file\./g) ?? []).length, (comparisonTable.match(/No ticket file\./g) ?? []).length);
+assert.doesNotMatch(html, /title="No ticket file\."/);
 for (const row of comparisonTable.match(/<tbody\b[^>]*>[\s\S]*?<\/tbody>/)[0].matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)) {
   assert.match(row[1], /^<th scope="row" role="rowheader">/);
   assert.equal((row[1].match(/<td[ >]/g) || []).length, 9);
 }
-assert.equal((html.match(/class="sla-failed-count"/g) || []).length, 8);
-assert.match(html, /79\.3%/);
-assert.match(html, /0\.0%/);
+assert.equal((html.match(/class="sla-failed-count"/g) || []).length, 7);
+assert.match(comparisonTable, /data-sla-result="below"[^>]*>79\.3%<\/span>/);
+assert.match(comparisonTable, /data-sla-result="below"[^>]*>0\.0%<\/span>/);
+assert.match(comparisonTable, /data-sla-result="met"[^>]*>100\.0%<\/span>/);
+assert.match(html, />Total tickets<br\/>This week<\/th>/);
+assert.match(html, />Total tickets<br\/>Last week<\/th>/);
 assert.match(html, /October 26–30, 2026/);
 assert.doesNotMatch(html, /NaN|undefined/);
 const legacy = { ...restored, previousWeek: { teamTotals: {}, grandTotal: null } };
@@ -77,6 +91,7 @@ const writeFile = XLSX.writeFile;
 XLSX.writeFile = value => { workbook = value; };
 try { exportToXLSX([], restored); } finally { XLSX.writeFile = writeFile; }
 const rows = XLSX.utils.sheet_to_json(workbook.Sheets['SLA Compliance'], { header: 1 });
+assert.equal(rows[2][1], 'Total Tickets');
 assert.equal(rows[2][5], 'FR Pass Rate Last Week');
 assert.equal(rows[2][9], 'RT Pass Rate Last Week');
 assert.equal(rows[4][5], '0.00%');

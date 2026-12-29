@@ -1,0 +1,15 @@
+$kind: http-request
+order: 5000
+url: '{{baseUrl}}/api/reports/service-requests'
+method: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('The dashboard receives the published fields', () => {
+        pm.response.to.have.status(200);
+        const { records } = pm.response.json();
+        const matches = records.filter(record => record.subject === pm.collectionVariables.get('testTitle'));
+        pm.expect(matches).to.have.length(1);
+        pm.expect(matches[0].requestId).to.equal(pm.collectionVariables.get('transferRequestId'));
+      });

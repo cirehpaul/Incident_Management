@@ -6,6 +6,7 @@
   TicketStatusCategory,
   AgingCategory,
   InactivityCategory,
+  IRChartSelection,
   IRSummaryStats,
   StatusCountItem,
   TimeSeriesPoint,
@@ -14,8 +15,10 @@
   AgingDistributionRow,
   IRDashboardFilters,
 } from '@/types/ir-analytics';
+import { AGING_CATEGORY_LABELS, NOT_ASSIGNED_DEPARTMENT } from '@/types/ir-analytics';
 import type { Incident } from '@/types/incident';
 import { toValidDate } from '@/lib/aging/calculator';
+import { normalizeReportRequestId } from '@/lib/report/ticket-edits';
 
 
 const OPEN_PATTERNS = /^open$/i;
@@ -59,7 +62,7 @@ export function daysAgo(d: Date | null, referenceDate: Date = new Date()): numbe
 }
 
 function classifyAging(days: number | null): AgingCategory {
-  if (days === null) return '0-2d';
+  if (days === null) return 'unknown';
   if (days <= 2) return '0-2d';
   if (days <= 6) return '3-6d';
   if (days <= 13) return '7-13d';
@@ -361,11 +364,13 @@ export function processImportBatch(
 
 export function applyFilters(
   tickets: NormalizedTicket[],
-  filters: IRDashboardFilters
+  filters: IRDashboardFilters,
+  selection?: IRChartSelection | null,
 ): NormalizedTicket[] {
-  const dateFrom = filters.dateFrom ? new Date(filters.dateFrom) : null;
-  const dateTo = filters.dateTo ? new Date(filters.dateTo + 'T23:59:59') : null;
+  const dateFrom = filters.dateFrom ? new Date(filters.dateFrom + 'T00:00:00') : null;
+  const dateTo = filters.dateTo ? new Date(filters.dateTo + 'T23:59:59.999') : null;
   const searchLower = filters.search.toLowerCase();
+  const status = filters.status.trim().toLowerCase();
 
   return tickets.filter((t) => {
     if (!t.isCanonicalTicket) return false;
@@ -377,13 +382,8 @@ export function applyFilters(
       if (!matchId) return false;
     }
 
-    if (filters.status) {
-      const target = filters.status.toLowerCase().trim();
-      const matchRaw = (t.rawStatus || '').toLowerCase().trim() === target;
-      const matchCat = (t.statusCategory || '').toLowerCase().trim() === target;
-      if (!matchRaw && !matchCat) return false;
-    }
-
+    if (status && getTicketStatusLabel(t).toLowerCase() !== status) return false;
+    if (filters.workload && isActiveTicket(t) !== (filters.workload === 'active')) return false;
     if (filters.technician && t.technician !== filters.technician) return false;
 
     if (filters.incidentType && t.incidentType !== filters.incidentType) return false;
@@ -391,6 +391,8 @@ export function applyFilters(
     if (filters.department && t.department !== filters.department) return false;
 
     if (filters.agingCategory && t.agingCategory !== filters.agingCategory) return false;
+    if (selection?.chart === 'aging' && t.agingCategory !== selection.bucket) return false;
+    if (selection?.chart === 'trend' && (!t.createdDate || formatMonthLabel(monthKey(t.createdDate)) !== selection.label)) return false;
 
     if (dateFrom || dateTo) {
       let dateVal: Date | null = null;
@@ -409,13 +411,17 @@ export function applyFilters(
   });
 }
 
+export function getTicketStatusLabel(ticket: NormalizedTicket): string {
+  return ticket.rawStatus?.trim() || 'Unknown';
+}
+
 
 export function computeAllRequestStatusCounts(tickets: NormalizedTicket[]): StatusCountItem[] {
   const map = new Map<string, { status: string; count: number; ids: string[]; category: TicketStatusCategory }>();
   const total = tickets.length;
 
   for (const t of tickets) {
-    const status = t.rawStatus?.trim() || 'Unknown';
+    const status = getTicketStatusLabel(t);
     const key = status.toLowerCase();
     const entry = map.get(key) || { status, count: 0, ids: [], category: t.statusCategory };
     entry.count++;
@@ -467,16 +473,10 @@ export function computeSummaryStats(
       ? ((resolvedTickets + closedTickets) / eligibleTotal) * 100
       : null;
 
-  const withResolution = filteredTickets.filter(
-    (t) => t.createdDate && t.resolvedDate
-  );
-  const avgResolutionDays =
-    withResolution.length > 0
-      ? withResolution.reduce((sum, t) => {
-        const d = daysBetween(t.createdDate, t.resolvedDate);
-        return sum + (d ?? 0);
-      }, 0) / withResolution.length
-      : null;
+  const resolutionDays = filteredTickets.map(completedResolutionDays).filter((days): days is number => days !== null);
+  const avgResolutionDays = resolutionDays.length > 0
+    ? resolutionDays.reduce((sum, days) => sum + days, 0) / resolutionDays.length
+    : null;
 
   const inactiveMovementDays = activeTickets
     .map((t) => t.daysSinceMovement)
@@ -495,6 +495,7 @@ export function computeSummaryStats(
     totalImportedRows: allRawRows,
     totalUniqueIRs: uniqueIRs,
     totalUniqueTickets: uniqueTickets,
+    activeTickets: activeTickets.length,
     openTickets,
     pendingTickets,
     inProgressTickets,
@@ -503,6 +504,7 @@ export function computeSummaryStats(
     noMovement7d,
     noMovement14d,
     noMovement30d,
+    stagnantTickets: inactiveMovementDays.filter(days => days >= inactivityThresholdDays).length,
     resolutionRate,
     avgResolutionDays,
     oldestInactiveTicketDays,
@@ -511,6 +513,15 @@ export function computeSummaryStats(
   };
 }
 
+function completedResolutionDays(ticket: NormalizedTicket): number | null {
+  if (isActiveTicket(ticket)) return null;
+  const days = daysBetween(ticket.createdDate, ticket.resolvedDate);
+  return days !== null && days >= 0 ? days : null;
+}
+
+function monthKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
 
 export function computeMonthlyTrend(
   tickets: NormalizedTicket[],
@@ -521,7 +532,7 @@ export function computeMonthlyTrend(
   for (const t of tickets) {
     const d = dateField === 'createdDate' ? t.createdDate : t.resolvedDate;
     if (!d) continue;
-    const label = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const label = monthKey(d);
     const existing = byMonth.get(label) || { count: 0, ids: [] };
     existing.count++;
     existing.ids.push(t.ticketId || t.rowKey);
@@ -533,7 +544,7 @@ export function computeMonthlyTrend(
   const [year, month] = latest.split('-').map(Number);
   return Array.from({ length: 6 }, (_, index) => {
     const date = new Date(year, month - 6 + index, 1);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const key = monthKey(date);
     const entry = byMonth.get(key);
     return { label: formatMonthLabel(key), value: entry?.count ?? 0, ids: entry?.ids ?? [] };
   });
@@ -563,8 +574,7 @@ export function computeIncidentTypeDistribution(tickets: NormalizedTicket[]): Di
     map.set(key, entry);
   }
   return Array.from(map.entries())
-    .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, 15)
+    .sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
     .map(([label, { count, ids }]) => ({ label, value: count, ids }));
 }
 
@@ -578,8 +588,7 @@ export function computeDepartmentDistribution(tickets: NormalizedTicket[]): Dist
     map.set(key, entry);
   }
   return Array.from(map.entries())
-    .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, 15)
+    .sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
     .map(([label, { count, ids }]) => ({ label, value: count, ids }));
 }
 
@@ -598,6 +607,7 @@ export function computeAgingDistribution(
     '7-13d': { count: 0, ids: [] },
     '14-29d': { count: 0, ids: [] },
     '30+d': { count: 0, ids: [] },
+    'unknown': { count: 0, ids: [] },
     'resolved': { count: 0, ids: [] },
   };
 
@@ -607,21 +617,13 @@ export function computeAgingDistribution(
     buckets[bucket].ids.push(t.ticketId || t.rowKey);
   }
 
-  const labels: Record<AgingCategory, string> = {
-    '0-2d': '0–2 days',
-    '3-6d': '3–6 days',
-    '7-13d': '7–13 days',
-    '14-29d': '14–29 days',
-    '30+d': '30+ days',
-    'resolved': 'Resolved',
-  };
-
   const order: AgingCategory[] = ['0-2d', '3-6d', '7-13d', '14-29d', '30+d'];
+  if (buckets.unknown.count > 0) order.push('unknown');
   if (includeResolved) order.push('resolved');
 
   return order.map((bucket) => ({
     bucket,
-    label: labels[bucket],
+    label: AGING_CATEGORY_LABELS[bucket],
     count: buckets[bucket].count,
     value: buckets[bucket].count,
     ids: buckets[bucket].ids,
@@ -629,7 +631,7 @@ export function computeAgingDistribution(
 }
 
 
-export function computeTechnicianRankings(tickets: NormalizedTicket[]): TechnicianRankRow[] {
+export function computeTechnicianRankings(tickets: NormalizedTicket[], inactivityThresholdDays = 7): TechnicianRankRow[] {
   const map = new Map<string, {
     assigned: NormalizedTicket[];
     resolved: NormalizedTicket[];
@@ -639,6 +641,7 @@ export function computeTechnicianRankings(tickets: NormalizedTicket[]): Technici
     noMovement7d: NormalizedTicket[];
     noMovement14d: NormalizedTicket[];
     noMovement30d: NormalizedTicket[];
+    stagnantTickets: number;
     resolutionDays: number[];
   }>();
 
@@ -647,7 +650,7 @@ export function computeTechnicianRankings(tickets: NormalizedTicket[]): Technici
     if (!map.has(tech)) {
       map.set(tech, {
         assigned: [], resolved: [], open: [], pending: [], inProgress: [],
-        noMovement7d: [], noMovement14d: [], noMovement30d: [], resolutionDays: [],
+        noMovement7d: [], noMovement14d: [], noMovement30d: [], stagnantTickets: 0, resolutionDays: [],
       });
     }
     const entry = map.get(tech)!;
@@ -662,15 +665,14 @@ export function computeTechnicianRankings(tickets: NormalizedTicket[]): Technici
     }
 
     if (isActiveTicket(t)) {
+      if (t.daysSinceMovement !== null && t.daysSinceMovement >= inactivityThresholdDays) entry.stagnantTickets++;
       if (t.daysSinceMovement !== null && t.daysSinceMovement >= 7) entry.noMovement7d.push(t);
       if (t.daysSinceMovement !== null && t.daysSinceMovement >= 14) entry.noMovement14d.push(t);
       if (t.daysSinceMovement !== null && t.daysSinceMovement >= 30) entry.noMovement30d.push(t);
     }
 
-    if (t.createdDate && t.resolvedDate) {
-      const d = daysBetween(t.createdDate, t.resolvedDate);
-      if (d !== null && d >= 0) entry.resolutionDays.push(d);
-    }
+    const days = completedResolutionDays(t);
+    if (days !== null) entry.resolutionDays.push(days);
   }
 
   const rows: TechnicianRankRow[] = Array.from(map.entries()).map(([tech, data]) => {
@@ -693,6 +695,7 @@ export function computeTechnicianRankings(tickets: NormalizedTicket[]): Technici
       noMovement7d: data.noMovement7d.length,
       noMovement14d: data.noMovement14d.length,
       noMovement30d: data.noMovement30d.length,
+      stagnantTickets: data.stagnantTickets,
       resolutionRate,
       avgResolutionDays,
       ticketIds: data.assigned.map((t) => t.ticketId || t.rowKey),
@@ -793,10 +796,7 @@ export function convertIncidentsToNormalizedTickets(
       'Unassigned'
     ).trim();
 
-    const department = (
-      inc.department ||
-      String(raw['Department'] || raw['Affected Client/Department'] || raw['Dept'] || '')
-    ).trim();
+    const department = inc.department?.trim() || String(raw['Department'] || raw['Affected Client/Department'] || raw['Dept'] || '').trim();
 
     const incidentType = (
       inc.category ||
@@ -855,7 +855,7 @@ export function convertIncidentsToNormalizedTickets(
       incidentType: incidentType || '(Not specified)',
       rawStatus,
       statusCategory,
-      department: department || 'Not Assigned',
+      department: !department || department.toLowerCase() === NOT_ASSIGNED_DEPARTMENT.toLowerCase() ? NOT_ASSIGNED_DEPARTMENT : department,
       remarks,
       requester: String(raw['Requester'] || '').trim(),
       priority: inc.priority || String(raw['Priority'] || '').trim(),
@@ -878,9 +878,21 @@ export function convertIncidentsToNormalizedTickets(
 
   const byTicket = new Map<string, NormalizedTicket>();
   for (const t of result) {
-    byTicket.set(t.ticketId, t);
+    byTicket.set(normalizeReportRequestId(t.ticketId), t);
   }
 
   return Array.from(byTicket.values());
+}
+
+export function mergeAnalyticsSnapshots(sources: readonly { snapshotTime: number; tickets: NormalizedTicket[] }[]): NormalizedTicket[] {
+  const latest = new Map<string, { snapshotTime: number; ticket: NormalizedTicket }>();
+  for (const { snapshotTime, tickets } of sources) {
+    for (const ticket of tickets) {
+      const id = normalizeReportRequestId(ticket.ticketId);
+      const previous = latest.get(id);
+      if (!previous || snapshotTime > previous.snapshotTime) latest.set(id, { snapshotTime, ticket });
+    }
+  }
+  return Array.from(latest.values(), ({ ticket }) => ticket);
 }
 

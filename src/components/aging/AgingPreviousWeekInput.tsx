@@ -1,7 +1,9 @@
-﻿'use client';
+'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
 import type { PreviousWeekAging } from '@/types/aging';
+import type { PreviousWeekSLA } from '@/types/sla';
+import { isIssReportTeam, isSdsReportTeam } from '@/lib/report/team-groups';
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
 import { SlaPercentageInput } from '@/components/report/SlaPercentageInput';
 import {
@@ -85,11 +87,13 @@ export function AgingPreviousWeekInput({ initialValues, autoFill = true, beforeG
   };
 
   const handleSLAChange = (section: 'firstResponse' | 'resolutionTime' | 'firstResponseTotal' | 'resolutionTimeTotal', team: string | null, value: number | null) => {
-    const sla = values.sla || { firstResponse: {}, resolutionTime: {}, firstResponseTotal: null, resolutionTimeTotal: null };
+    const sla: PreviousWeekSLA = values.sla || { firstResponse: {}, resolutionTime: {}, firstResponseTotal: null, resolutionTimeTotal: null };
     const newValues = {
       ...values,
       sla: team !== null && (section === 'firstResponse' || section === 'resolutionTime')
-        ? { ...sla, [section]: { ...sla[section], [team]: value } }
+        ? { ...sla, [section]: { ...sla[section], [team]: value },
+          ecsSds: isSdsReportTeam(team) ? { ...sla.ecsSds, [section]: undefined } : sla.ecsSds,
+          ecsIss: isIssReportTeam(team) ? { ...sla.ecsIss, [section]: undefined } : sla.ecsIss }
         : { ...sla, [section]: value },
     };
     setValues(newValues);
@@ -105,6 +109,8 @@ export function AgingPreviousWeekInput({ initialValues, autoFill = true, beforeG
       newValues.grandTotal = count;
     } else {
       newValues.teamTotals = { ...values.teamTotals, [team]: count };
+      if (isSdsReportTeam(team)) newValues.ecsSdsTeamTotals = undefined;
+      if (isIssReportTeam(team)) newValues.ecsIssTeamTotals = undefined;
       const counts = REPORT_TEAMS.map((team) => newValues.teamTotals[team]).filter((value) => value != null);
       newValues.grandTotal = counts.length ? counts.reduce((sum, value) => sum + value, 0) : null;
     }
@@ -197,8 +203,7 @@ export function AgingPreviousWeekInput({ initialValues, autoFill = true, beforeG
             <tr>
               <th className="col-team">Technician Name</th>
               <th className="col-sla">Total Aging IRs (Last Week)</th>
-              <th className="col-sla">First Response SLA (%) — Last Week</th>
-              <th className="col-sla">Resolution SLA (%) — Last Week</th>
+              <th className="col-sla">Open Ticket Resolution SLA (%) — Last Week</th>
             </tr>
           </thead>
           <tbody>
@@ -216,15 +221,13 @@ export function AgingPreviousWeekInput({ initialValues, autoFill = true, beforeG
                     onChange={(e) => handleCountChange(team, e.target.value)}
                   />
                 </td>
-                {(['firstResponse', 'resolutionTime'] as const).map((section) => (
-                  <td key={section}>
-                    <SlaPercentageInput
-                      label={`${team} last week ${section === 'firstResponse' ? 'First Response' : 'Resolution'} SLA`}
-                      value={values.sla?.[section][team]}
-                      onValueChange={(value) => handleSLAChange(section, team, value)}
-                    />
-                  </td>
-                ))}
+                <td>
+                  <SlaPercentageInput
+                    label={`${team} last week Open Ticket Resolution SLA`}
+                    value={values.sla?.resolutionTime[team]}
+                    onValueChange={(value) => handleSLAChange('resolutionTime', team, value)}
+                  />
+                </td>
               </tr>
             ))}
             <tr className="row-total">
@@ -240,16 +243,14 @@ export function AgingPreviousWeekInput({ initialValues, autoFill = true, beforeG
                   onChange={(e) => handleCountChange(null, e.target.value)}
                 />
               </td>
-              {(['firstResponseTotal', 'resolutionTimeTotal'] as const).map((section) => (
-                <td key={section}>
-                  <SlaPercentageInput
-                    total
-                    label={`Overall last week ${section === 'firstResponseTotal' ? 'First Response' : 'Resolution'} SLA`}
-                    value={values.sla?.[section]}
-                    onValueChange={(value) => handleSLAChange(section, null, value)}
-                  />
-                </td>
-              ))}
+              <td>
+                <SlaPercentageInput
+                  total
+                  label="Overall last week Open Ticket Resolution SLA"
+                  value={values.sla?.resolutionTimeTotal}
+                  onValueChange={(value) => handleSLAChange('resolutionTimeTotal', null, value)}
+                />
+              </td>
             </tr>
           </tbody>
         </table>

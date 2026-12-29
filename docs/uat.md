@@ -1,4 +1,4 @@
-# SMAC Reporting local UAT
+# CORE local UAT
 
 | Dashboard | UAT address | Access |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ The initial UAT instance includes a synthetic publication and private archive in
 
 ## QA access on the same Wi-Fi
 
-Like Support Productivity, Incident Management has one sign-in URL on Wi-Fi. On the host computer, use `uat-superadmin` at that URL to manage tester accounts. Testers use QA admin accounts on their devices. A VPN is unnecessary for this route.
+Like Support Productivity, CORE has one sign-in URL on Wi-Fi. On the host computer, use `uat-superadmin` at that URL to manage tester accounts. Testers use QA admin accounts on their devices. A VPN is unnecessary for this route.
 
 ## QA access over FortiClient
 
@@ -37,6 +37,8 @@ $password = ConvertTo-SecureString $secret.Trim()
 | --- | --- |
 | Open the admin URL signed out | The sign-in form appears. Private report and admin APIs require a session. |
 | Sign in as QA and as super admin in separate browser profiles | Both roles can generate and publish reports. Only the super admin can manage users and view audit logs. |
+| Enter three incorrect passwords for a disposable QA account | The third failure locks the account. The sign-in page directs the user to contact their super admin. Unlock it in User Management and verify the original password works again. |
+| Check the browser tab on the admin and guest pages | The tab reads Report Engine \| UAT and displays the CORE emblem. |
 | Import the sample CSV into Weekly SLA, Aging, and Monthly | The workflows recognize the columns. Verify the report totals against the four sample rows and review the open and overdue cases. |
 | Export XLSX from each report as an administrator | Weekly SLA and Aging open on Raw Data with all four imported tickets and their routed technicians. Monthly contains one All Tickets sheet. XLSX export requires an administrator. |
 | Use Save images in Weekly SLA, Aging, and Monthly SLA | The admin and guest views show previews and download the Weekly SLA Objectives as a table-sized PNG and the other report images as 1920 × 1080 PNGs. |
@@ -61,6 +63,7 @@ Match the PID in `.uat-runtime/qa-lan.pid` against the listener on `192.168.98.3
 
 ```powershell
 $uatRoot = Join-Path (Get-Location).Path '.uat-runtime'
+$env:CORE_STORAGE = 'file'
 $env:SMAC_DATA_DIR = Join-Path $uatRoot 'qa-lan-data'
 $env:SMAC_UAT = 'true'
 $env:SMAC_SECURE_COOKIES = 'false' # HTTP on the local network
@@ -70,4 +73,4 @@ Set-Location -LiteralPath ((Get-Content -Raw (Join-Path $uatRoot 'qa-lan.release
 node scripts/start-uat-lan.cjs 192.168.98.34 24
 ```
 
-To refresh the snapshot, build in a new release directory. Copy `src`, `public`, `package.json`, `package-lock.json`, `next.config.js`, `tsconfig.json`, `scripts/setup-admin.mjs`, and `scripts/start-uat-lan.cjs` from the app. Install with `npm ci`, set the UAT build environment, and run `npm run build`. Stop the old process before starting the replacement on port 3100. Load the SDP settings at startup and reuse the same UAT data directory. Keep the previous build available for rollback.
+To refresh the snapshot, build in a new release directory. Copy `src`, `public`, `database`, `package.json`, `package-lock.json`, `next.config.js`, `tsconfig.json`, `scripts/setup-admin.mjs`, and `scripts/start-uat-lan.cjs` from the app. Install with `npm ci`, set the UAT build environment, and run `npm run build`. Stop the old process before starting the replacement on port 3100. Load the SDP settings at startup and reuse the same UAT data directory. Keep the previous build available for rollback.

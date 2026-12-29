@@ -34,17 +34,17 @@ export function generateMonthlyRemarks(
   lines.push('');
   lines.push(rtHasData
     ? `Target Resolution Time: ${rtMet ? 'Met' : 'Not met'} (${rt.percentageResult.toFixed(2)}%) - ${rt.countOfPassed} of ${rt.totalIRs} closed tickets were resolved on time; ${totals.rtFailed} were late. Target: ${rt.targetPercent}%.`
-    : `Target Resolution Time: No data (N/A) - No closed tickets are available to assess resolution time. Target: ${rt.targetPercent}%.`);
+    : `Target Resolution Time: No data (-) - No closed tickets are available to assess resolution time. Target: ${rt.targetPercent}%.`);
   lines.push(frHasData
     ? `Target Response Time: ${frMet ? 'Met' : 'Not met'} (${fr.percentageResult.toFixed(2)}%) - ${fr.countOfPassed} of ${fr.totalIRs} tickets passed first response (on-time responses or accepted exceptions); ${totals.frFailed} were late. Target: ${fr.targetPercent}%.`
-    : `Target Response Time: No data (N/A) - No tickets are available to assess first response. Target: ${fr.targetPercent}%.`);
+    : `Target Response Time: No data (-) - No tickets are available to assess first response. Target: ${fr.targetPercent}%.`);
 
   lines.push('');
   const byVolume = rows.filter((r) => r.frTotal > 0).sort((a, b) => b.frTotal - a.frTotal);
   if (byVolume.length > 0) {
     const top = byVolume[0];
     const leaders = byVolume.filter((r) => r.frTotal === top.frTotal);
-    const rate = (value: number | null) => value === null ? 'N/A' : `${value.toFixed(2)}%`;
+    const rate = (value: number | null) => value === null ? '-' : `${value.toFixed(2)}%`;
     if (leaders.length === 1) {
       lines.push(`${top.technician} handled the largest ticket volume (${top.frTotal} of ${totals.frTotal} tickets). Pass rates: ${rate(top.frPassRate)} first response and ${rate(top.rtPassRate)} resolution.`);
     } else {

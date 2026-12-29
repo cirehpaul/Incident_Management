@@ -10,6 +10,8 @@
   passedIncidentIds: string[];
 }
 
+export const SLA_PASS_RATE_TARGET = 85;
+
 export interface SLAReport {
   firstResponse: TeamSLAResult[];
   resolutionTime: TeamSLAResult[];
@@ -23,6 +25,9 @@ export interface PreviousWeekSLA {
   resolutionTime: Record<string, number | null>;
   firstResponseTotal: number | null;
   resolutionTimeTotal: number | null;
+  ecsSds?: Partial<Record<'firstResponse' | 'resolutionTime', Record<string, number | null>>>;
+  ecsIss?: Partial<Record<'firstResponse' | 'resolutionTime', Record<string, number | null>>>;
+  serviceRequests?: Omit<PreviousWeekSLA, 'serviceRequests'>;
 }
 
 /** Weekly completion for incidents filed in the last 7 days */
@@ -53,4 +58,6 @@ export interface WeeklyReportData {
   weeklyCompletion: WeeklyCompletion;
 
   teamOrder: string[];
+  ecsSds?: Pick<SLAReport, 'firstResponse' | 'resolutionTime'>;
+  ecsIss?: Pick<SLAReport, 'firstResponse' | 'resolutionTime'>;
 }

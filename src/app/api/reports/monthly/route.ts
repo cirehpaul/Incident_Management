@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const reports = getServerStoredMonthlyReports().map((report) => {
+    const reports = (await getServerStoredMonthlyReports()).map((report) => {
       if (!report.reportData || typeof report.reportData !== 'object') return report;
       const incidents = Array.isArray(report.routedIncidents) ? report.routedIncidents as Incident[] : undefined;
       return { ...report, reportData: refreshStoredMonthlyReport(report.reportData as MonthlyReportData, incidents) };
@@ -27,7 +27,7 @@ export async function GET() {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve monthly reports',
+        error: 'Failed to retrieve monthly reports',
       },
       { status: 500 }
     );
@@ -35,7 +35,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const denied = requireAdmin(request);
+  const denied = await requireAdmin(request);
   if (denied) return denied;
   try {
     const body = await request.json();
@@ -45,8 +45,8 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    saveServerStoredMonthlyReport(body);
-    recordAudit(getAdminSession(), 'report.published', { type: 'monthly', id: typeof body.id === 'string' ? body.id : undefined });
+    await saveServerStoredMonthlyReport(body);
+    await recordAudit(await getAdminSession(), 'report.published', { type: 'monthly', id: typeof body.id === 'string' ? body.id : undefined });
     return NextResponse.json({
       success: true,
       message: 'Monthly report persisted to server successfully',
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to save monthly report',
+        error: 'Failed to save monthly report',
       },
       { status: 500 }
     );

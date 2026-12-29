@@ -1,0 +1,25 @@
+$kind: http-request
+order: 6000
+url: '{{baseUrl}}/api/admin/overview'
+method: GET
+headers:
+  Cookie: 'smac_admin_session={{adminSession}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('The admin overview returns separate IR and SR counts by status', () => {
+        pm.response.to.have.status(200);
+        const { total, totalServiceRequests, totalTickets, ticketCounts, serviceRequests } = pm.response.json();
+        for (const { total: count, open, closed } of [ticketCounts.ir, ticketCounts.sr]) {
+          for (const value of [count, open, closed]) {
+            pm.expect(Number.isSafeInteger(value) && value >= 0).to.equal(true);
+          }
+          pm.expect(open + closed).to.be.at.most(count);
+        }
+        pm.expect(total).to.equal(ticketCounts.ir.total);
+        pm.expect(totalServiceRequests).to.equal(ticketCounts.sr.total);
+        pm.expect(totalTickets).to.equal(total + totalServiceRequests);
+        pm.expect(serviceRequests.trend).to.be.an('array');
+        pm.expect(serviceRequests.statuses.reduce((sum, row) => sum + row.count, 0)).to.equal(totalServiceRequests);
+      });

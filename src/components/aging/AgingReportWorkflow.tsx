@@ -129,12 +129,12 @@ export function AgingReportWorkflow({
     }
   }, [state.routedIncidents, state.previousWeekAging, state.reportPeriod, state.reportAsOf, state.reportData, state.isProcessing]);
 
-  const handleAgingTicketEdit = (action: ReportTicketAction, requestId: string) => {
+  const handleAgingTicketEdit = (action: ReportTicketAction, requestId: string, technician?: string) => {
     if (!state.reportData) return;
     const failedIds = new Set(state.reportData.slaRows.flatMap((row) => row.firstResponse.failedIds));
     const edit = createReportTicketEdit(filterOpenIncidents(state.routedIncidents), requestId, action, account,
-      (ticket) => failedIds.has(ticket.requestId));
-    const routedIncidents = applyReportTicketEdit(state.routedIncidents, edit);
+      (ticket) => failedIds.has(ticket.requestId), technician);
+    const routedIncidents = applyReportTicketEdit(state.routedIncidents, edit, state.routingConfig);
     dispatch({ type: 'SET_REPORT_TICKETS', edit, routedIncidents, data: refreshAgingTicketTotals(state.reportData, routedIncidents, edit) });
   };
 
@@ -208,7 +208,7 @@ export function AgingReportWorkflow({
 
       <div className={showingReport ? 'app-content report-results-content' : 'app-content'}>
         {state.currentStep === 'upload' && (
-          <ReportSetup onFileSelected={handleFileSelected} isProcessing={state.isProcessing}
+          <ReportSetup onFileSelected={handleFileSelected} isProcessing={state.isProcessing} showUploadTemplate
             hint={<p id="aging-as-of-help">For historical imports, set Aging as of to the extraction date.</p>}>
             <ReportPeriodField value={state.reportPeriod}
               onChange={period => dispatch({ type: 'SET_REPORT_PERIOD', period })} />
@@ -260,14 +260,14 @@ export function AgingReportWorkflow({
             onSaveReport={(data) => dispatch({ type: 'SET_REPORT_DATA', data })}
             onEditTicket={isAdmin(account) ? handleAgingTicketEdit : undefined}
             accountName={account.name}
-            exportAction={
+            exportAction={(reportData, incidents, kind) => (
               <ReportExportButton
                 account={account}
-                incidents={state.routedIncidents}
-                reportData={state.reportData}
-                baseFilename="SMAC_Aging_Report"
+                incidents={incidents}
+                reportData={reportData}
+                baseFilename={`SMAC_Aging_${kind.toUpperCase()}_Report`}
               />
-            }
+            )}
           />
         )}
       </div>

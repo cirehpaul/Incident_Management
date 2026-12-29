@@ -1,0 +1,17 @@
+$kind: http-request
+order: 2000
+url: '{{baseUrl}}/api/admin/monthly-report-years'
+method: GET
+headers:
+  Cookie: 'smac_admin_session={{adminSession}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Admins receive the current year range', () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.json()).to.deep.equal({
+          lastYear: Number(pm.variables.get('lastYear')),
+          canAddNextYear: pm.variables.get('canAddNextYear') === 'true',
+        });
+      });

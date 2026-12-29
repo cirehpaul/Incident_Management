@@ -48,11 +48,11 @@ assert.doesNotMatch(bothFail.remarks, /strong results|execution was excellent/);
 
 // Missing data is not a failed KPI, nor a 0% result to improve.
 const empty = calculateMonthlyReport([], 'November 2026');
-assert.equal((empty.remarks.match(/No data \(N\/A\)/g) || []).length, 2);
+assert.equal((empty.remarks.match(/No data \(-\)/g) || []).length, 2);
 assert.doesNotMatch(empty.remarks, /Failed|Not met|below target|N\/A%|100\.00%/);
 const openOnly = calculateMonthlyReport(team('ECS SDS', 5, 0, 0, 0), 'November 2026');
-assert.match(openOnly.remarks, /Resolution Time: No data \(N\/A\)/);
-assert.match(openOnly.remarks, /100\.00% first response and N\/A resolution/);
+assert.match(openOnly.remarks, /Resolution Time: No data \(-\)/);
+assert.match(openOnly.remarks, /100\.00% first response and - resolution/);
 assert.doesNotMatch(openOnly.remarks, /N\/A%|both.*targets/);
 
 const hradTickets = team('ECS HRAD', 2, 1, 2, 1);
@@ -69,6 +69,33 @@ assert.equal(refreshStoredMonthlyReport(corrected), corrected);
 assert.equal(getIncidentMonthlyValue(corrected.allTickets[0], 'Technician'), 'ECS HR');
 assert.equal(corrected.allTickets[0].rawData.Technician, 'ECS HRAD');
 assert.equal(getIncidentMonthlyValue({ ...incidents.at(-1), ...posTicket }, 'Technician'), 'ECS PSD');
+
+const technicianAliases = [
+  ...team('ISS Binondo', 1, 0, 1, 0), ...team('ECS ISS Binondo', 1, 0, 1, 0), ...team('SDS Fintech Team', 1, 0, 1, 0),
+];
+const renamed = calculateMonthlyReport(technicianAliases, 'November 2026');
+assert.deepEqual(renamed.technicianSLA.map(row => [row.technician, row.frTotal]), [['ECS ISS Binondo', 2], ['ECS SDS Fintech', 1]]);
+const oldAliases = { ...renamed, technicianSLA: renamed.technicianSLA.map(row => ({
+  ...row, technician: row.technician === 'ECS ISS Binondo' ? 'ISS Binondo' : 'SDS Fintech Team',
+})) };
+const refreshedAliases = refreshStoredMonthlyReport(oldAliases);
+assert.deepEqual(refreshedAliases.technicianSLA, renamed.technicianSLA);
+assert.equal(refreshStoredMonthlyReport(refreshedAliases), refreshedAliases);
+const oldOrder = ['ISS Binondo', 'ECS ISS Binondo', 'SDS Fintech Team'];
+assert.deepEqual(calculateMonthlyReport(technicianAliases, 'November 2026', oldOrder).teamOrder, ['ECS ISS Binondo', 'ECS SDS Fintech']);
+const savedDuplicate = {
+  ...renamed, allTickets: undefined, teamOrder: oldOrder,
+  technicianSLA: technicianAliases.map(incident => ({
+    ...calculateMonthlyReport([incident], 'November 2026').technicianSLA[0],
+    technician: incident.sourceTeam,
+  })),
+};
+const mergedDuplicate = refreshStoredMonthlyReport(savedDuplicate);
+assert.deepEqual(mergedDuplicate.technicianSLA, renamed.technicianSLA);
+assert.equal(mergedDuplicate.technicianTotals, renamed.technicianTotals);
+const duplicateView = renderToStaticMarkup(React.createElement(MonthlyReportTable, { data: savedDuplicate, isPublicView: true }));
+assert.equal((duplicateView.match(/class="report-team-disclosure" aria-expanded="false">ECS ISS<svg/g) ?? []).length, 1);
+assert.doesNotMatch(duplicateView, /<th scope="row">ECS ISS Binondo<\/th>/);
 
 const revisedType = 'Revised Root Cause Type';
 const revisedCause = 'Revised Identified Root Cause';
@@ -102,12 +129,18 @@ const boundary = calculateMonthlyReport([
 assert.match(boundary.remarks, /Response Time: Met \(85\.00%\)/);
 assert.match(boundary.remarks, /overall first-response result on target and review late responses with ECS PSD/);
 assert.doesNotMatch(boundary.remarks, /response target was missed|below target/);
+const boundaryTable = renderToStaticMarkup(React.createElement(MonthlyReportTable, { data: boundary, isPublicView: true }));
+assert.match(boundaryTable, /data-sla-result="met"[^>]*>85\.00%<\/span>/);
+assert.match(boundaryTable, /data-sla-result="below"[^>]*>0\.00%<\/span>/);
+const belowTargetTable = renderToStaticMarkup(React.createElement(MonthlyReportTable, { data: report, isAdmin: true }));
+assert.match(belowTargetTable, /data-sla-result="below"[^>]*>82\.50%<\/span>/);
 const higherTarget = boundary.kpis.map(k => ({ ...k, targetPercent: 90 }));
 assert.match(generateMonthlyRemarks(higherTarget, boundary.technicianSLA, boundary.technicianTotals), /5\.00 percentage points below target; at least 1 more passing ticket is/);
 
 // Accepted overdue tickets count as passing, without calling them on time.
 const acceptedTickets = team('ECS SDS', 1, 1, 1, 0);
 acceptedTickets[0].acceptableFirstResponseApproval = { approvedBy: 'Test', approvedAt: new Date().toISOString() };
+acceptedTickets[0].rawData['Did it exceed 24 hours?\nFALSE'] = 'TRUE';
 const accepted = calculateMonthlyReport(acceptedTickets, 'November 2026');
 assert.match(accepted.remarks, /1 of 1 tickets passed first response \(on-time responses or accepted exceptions\); 0 were late/);
 
@@ -119,17 +152,23 @@ for (const options of [{ isAdmin: true }, { isPublicView: true }]) {
   assert.match(html, /Not met \(82\.50%\)/);
   assert.match(html, /Next steps:/);
   assert.doesNotMatch(html, /Old cached remarks|Executive Remarks|Strategic Observations/);
-  assert.equal((html.match(/role="tab" /g) || []).length, 5);
-  assert.equal((html.match(/role="tabpanel" /g) || []).length, 5);
+  assert.equal((html.match(/role="tab" /g) || []).length, 6);
+  assert.equal((html.match(/role="tabpanel" /g) || []).length, 6);
+  assert.match(html, /role="tab"[^>]*aria-controls="[^"]+-panel-powerbi"[^>]*>.*?<span>Monthly Power BI Dashboard<\/span>/);
+  assert.match(html, /role="tab"[^>]*aria-controls="[^"]+-panel-triannual-powerbi"[^>]*>.*?<span>Triannual Power BI Dashboard<\/span>/);
   assert.equal((html.match(/aria-selected="true"/g) || []).length, 1);
   for (const control of html.matchAll(/role="tab" id="([^"]+)" aria-controls="([^"]+)"/g)) {
     assert.ok(html.includes(`id="${control[2]}" aria-labelledby="${control[1]}"`));
   }
-  assert.match(html, /scope="colgroup" colSpan="4"/);
+  assert.match(html, /scope="colgroup" colSpan="3"/);
+  assert.match(html, /Technician<\/th><th scope="col" rowspan="2">Total Tickets<\/th>/);
   assert.match(html, /role="region" aria-label="Technician SLA performance table" tabindex="0"/);
 }
 const emptyHTML = renderToStaticMarkup(React.createElement(ExecutiveRemarksCard, { remarks: empty.remarks }));
-assert.match(emptyHTML, /<strong[^>]*>No data \(N\/A\)<\/strong>/);
+assert.match(emptyHTML, /<strong[^>]*>No data \(-\)<\/strong>/);
+const emptyReport = renderToStaticMarkup(React.createElement(MonthlyReportTable, { data: empty, isPublicView: true }));
+assert.match(emptyReport, /class="monthly-rate" title="No tickets to evaluate">-<\/span>/);
+assert.doesNotMatch(emptyReport, /N\/A|data-sla-result=/);
 
 // Ticket views keep keyboard-sortable headings, readable details, and public revisions read-only.
 const useState = React.useState;
@@ -138,6 +177,7 @@ try {
   const props = { data: restored, isAdmin: true, onUpdateIncident() {} };
   const admin = renderToStaticMarkup(React.createElement(MonthlyReportTable, props));
   assert.match(admin, /monthly-sort-button/);
+  assert.match(admin, /class="monthly-sort-button"[^>]*>Late Filing<\/button>/);
   assert.match(admin, /monthly-long-cell/);
   assert.match(admin, /<label[^>]*>Search tickets<\/label>/);
   assert.match(admin, /aria-label="Revised Root Cause Type for/);
@@ -150,6 +190,14 @@ try {
   assert.doesNotMatch(revisionPreview, /aria-label="Revised [^"]+ for OPEN-REVISION"/);
   const publicHTML = renderToStaticMarkup(React.createElement(MonthlyReportTable, { ...props, isPublicView: true }));
   assert.doesNotMatch(publicHTML, /aria-label="Revised Root Cause Type for|Archive report/);
+} finally { React.useState = useState; }
+
+React.useState = initial => useState(initial === 'sla-dashboard' ? 'first-response' : initial);
+try {
+  const html = renderToStaticMarkup(React.createElement(MonthlyReportTable, { data: accepted, isPublicView: true }));
+  assert.match(html, /class="monthly-sort-button"[^>]*>Late Filing<\/button>/);
+  assert.doesNotMatch(html, /Did it exceed/);
+  assert.match(html, /<td>TRUE<\/td>/);
 } finally { React.useState = useState; }
 
 async function verifyExport() {

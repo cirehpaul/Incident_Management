@@ -14,6 +14,7 @@ if (process.env.SMAC_UAT !== 'true' || !path.isAbsolute(process.env.SMAC_DATA_DI
 }
 
 const vpnPeers = new Set([vpnIp, ...qaIps]);
+process.env.CORE_STORAGE = 'file';
 const app = next({ dev: false, dir: path.join(__dirname, '..'), hostname: loopback, port });
 const handle = app.getRequestHandler();
 

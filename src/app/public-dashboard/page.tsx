@@ -1,22 +1,29 @@
 ﻿'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { appPath } from '@/lib/app-path';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import type { AgingReportData } from '@/types/aging';
 import type { MonthlyReportData } from '@/types/monthly';
 import type { WeeklyReportData } from '@/types/sla';
-import type { Incident } from '@/types/incident';
+import type { Incident, RequestKind } from '@/types/incident';
 import { AgingReportTable } from '@/components/aging/AgingReportTable';
+import { RequestKindSwitch } from '@/components/report/RequestKindSwitch';
+import { ReportPeriodPicker } from '@/components/report/ReportPeriodPicker';
+import { monthlyRequestView } from '@/lib/monthly/request-view';
 import { MonthlyReportTable } from '@/components/monthly/MonthlyReportTable';
 import { refreshStoredMonthlyReport } from '@/lib/monthly/calculator';
+import { monthlyPeriodOrder } from '@/lib/monthly/period';
 import { SLAReportTable } from '@/components/report/SLAReportTable';
 import { DetailModal } from '@/components/report/DetailModal';
 import { fetchPublishedReports } from '@/lib/api/client';
 import { getLegacyStoredReports, type StoredReport } from '@/lib/storage/report-storage';
 import { IRAnalyticsDashboard } from '@/components/ir-analytics/IRAnalyticsDashboard';
-import { IncidentLogo } from '@/components/ui/IncidentLogo';
+import { SRAnalyticsDashboard } from '@/components/sr-analytics/SRAnalyticsDashboard';
+import { AppLogo } from '@/components/ui/AppLogo';
 import { AppearanceSwitch } from '@/components/ui/AppearanceSwitch';
 import { AppFooter } from '@/components/ui/AppFooter';
 import { useAppearancePreference } from '@/components/ui/useAppearancePreference';
+import { APP_FULL_NAME, APP_NAME } from '@/lib/branding';
 
 type ReportTabType = 'weekly' | 'aging' | 'monthly' | 'ir-analytics';
 const DASHBOARD_THEME_KEY = 'smac_dashboard_theme';
@@ -36,6 +43,9 @@ interface PublishedReport<T> {
   period: string;
   reportData: T;
   routedIncidents?: Incident[];
+  requestViews?: Record<RequestKind, T>;
+  savedAt?: string;
+  serverSavedAt?: string;
 }
 
 const INITIAL_LOAD_STATUS: Record<ReportModule, ReportLoadStatus> = {
@@ -59,12 +69,17 @@ function readPublishedReports<T extends { reportTitle?: string; reportPeriod?: s
       title: String(record.title || reportData.reportTitle || REPORT_NAMES[type]),
       period: String(record.period || reportData.reportPeriod || (type === 'monthly' ? '' : 'Current Period')),
       reportData,
+      savedAt: typeof record.savedAt === 'string' ? record.savedAt : undefined,
+      serverSavedAt: typeof record.serverSavedAt === 'string' ? record.serverSavedAt : undefined,
       routedIncidents: Array.isArray(record.routedIncidents) ? record.routedIncidents as Incident[] : undefined,
+      requestViews: type === 'weekly' && record.requestViews && typeof record.requestViews === 'object'
+        ? record.requestViews as Record<RequestKind, T> : undefined,
     }];
   });
 }
 
 export default function PublicDashboardPage() {
+  const [analyticsView, setAnalyticsView] = useState<RequestKind>('ir');
   const [activeTab, setActiveTab] = useState<ReportTabType>('ir-analytics');
   const [theme, changeTheme] = useAppearancePreference(DASHBOARD_THEME_KEY);
 
@@ -94,7 +109,7 @@ export default function PublicDashboardPage() {
     pendingLoad.current = controller;
     if (showLoading) setLoadStatus(INITIAL_LOAD_STATUS);
     const timeout = window.setTimeout(() => controller.abort(), REPORT_LOAD_TIMEOUT_MS);
-    const localReports = getLegacyStoredReports().filter(Boolean);
+    const localReports = getLegacyStoredReports().filter(report => report && !report.privateOnly);
     setLegacyReports(localReports);
 
     async function loadModule<T extends { reportTitle?: string; reportPeriod?: string }>(
@@ -126,6 +141,12 @@ export default function PublicDashboardPage() {
             console.warn('Could not load saved ' + type + ' report:', error);
           }
         }
+      }
+
+      if (type === 'monthly') {
+        const periodOrder = (report: PublishedReport<T>) =>
+          monthlyPeriodOrder(report.period) ?? monthlyPeriodOrder(report.reportData.reportPeriod) ?? -1;
+        reports.sort((a, b) => periodOrder(b) - periodOrder(a));
       }
 
       setReports(previous => !published && previous.length > 0 ? previous : reports);
@@ -184,6 +205,9 @@ export default function PublicDashboardPage() {
     agingReports.find((r) => r.id === selectedAgingId) || agingReports[0] || null;
   const activeMonthlyReport =
     monthlyReports.find((r) => r.id === selectedMonthlyId) || monthlyReports[0] || null;
+  const monthlyView = useMemo(() => activeMonthlyReport
+    ? monthlyRequestView(activeMonthlyReport.reportData, analyticsView, activeMonthlyReport.routedIncidents)
+    : null, [activeMonthlyReport, analyticsView]);
   const activeWeeklyReport = weeklyReports.find((report) => report.id === selectedWeeklyId) || weeklyReports[0] || null;
 
   const handleCellClick = (title: string, ids: string[]) => {
@@ -192,8 +216,21 @@ export default function PublicDashboardPage() {
 
   const visibleModules = activeTab === 'ir-analytics' ? ANALYTICS_MODULES : [activeTab];
   const unavailableModules = visibleModules.filter(type => loadStatus[type] === 'error');
-
-  const reportCounts = { weekly: weeklyReports.length, aging: agingReports.length, monthly: monthlyReports.length };
+  const restoreSwitcherFocus = useRef(false);
+  const switcherRef = useCallback((button: HTMLButtonElement | null) => {
+    if (button && restoreSwitcherFocus.current) {
+      button.focus({ preventScroll: true });
+      restoreSwitcherFocus.current = false;
+    }
+  }, []);
+  const switchRequestKind = (kind: RequestKind) => {
+    restoreSwitcherFocus.current = activeTab === 'ir-analytics';
+    setAnalyticsView(kind);
+    setModalState({ isOpen: false, title: '', incidentIds: [] });
+  };
+  const dashboardSwitcher = (
+    <RequestKindSwitch kind={analyticsView} buttonRef={switcherRef} onSwitch={switchRequestKind} />
+  );
 
   function changeReportView(view: ReportTabType) {
     if (view !== activeTab) {
@@ -213,58 +250,58 @@ export default function PublicDashboardPage() {
 
       <a href="#public-report-content" className="live-skip">Skip to report content</a>
       <header className="live-header">
-        <div className="live-header-accent" aria-hidden="true" />
+        <div className="live-header-brand">
+          <AppLogo />
+          <div className="live-header-brand-text">
+            <strong className="core-wordmark core-wordmark--gradient">{APP_NAME}</strong>
+            <span className="live-header-brand-description">{APP_FULL_NAME}</span>
+          </div>
+        </div>
 
-        <div className="live-header-row">
-          <div className="live-header-brand">
-            <IncidentLogo />
-            <div>
-              <div style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.12em', color: 'var(--ui-link, #38bdf8)', textTransform: 'uppercase' }}>
-                Incident Management
-              </div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--ui-text, #f8fafc)', lineHeight: 1.2, letterSpacing: '-0.01em' }}>
-                SMAC Reporting
-              </div>
-            </div>
+        <nav className="live-navigation" aria-label="Public report modules">
+          {PUBLIC_MODULES.map(({ id, label, icon }) => (
+            <button key={id} type="button" aria-current={activeTab === id ? 'page' : undefined}
+              onClick={() => changeReportView(id)}>
+              <span className="live-navigation-icon" aria-hidden="true">
+                {id === 'ir-analytics' ? <img src={appPath('/images/DASH.png')} alt="" /> : icon}
+              </span>
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="live-header-controls">
+          <div className="live-status"
+            title={lastSyncTime ? `Last sync: ${lastSyncTime.toLocaleTimeString()}` : 'Auto-sync active'}
+          >
+            <span className="live-status-dot" aria-hidden="true" />
+              <span>Live Dashboard</span>
           </div>
 
-          <nav className="live-navigation" aria-label="Public report modules">
-            {PUBLIC_MODULES.map(({ id, label, icon }) => (
-              <button key={id} type="button" aria-current={activeTab === id ? 'page' : undefined}
-                onClick={() => changeReportView(id)}>
-                <span className="live-navigation-icon" aria-hidden="true">
-                  {id === 'ir-analytics' ? <img src="/images/DASH.png" alt="" /> : icon}
-                </span>
-                <span>{label}</span>
-                {id !== 'ir-analytics' && <span className="live-navigation-count" aria-hidden="true">{reportCounts[id]}</span>}
-              </button>
-            ))}
-          </nav>
-
-          <div className="live-header-controls">
-            <div className="live-status"
-              title={lastSyncTime ? `Last sync: ${lastSyncTime.toLocaleTimeString()}` : 'Auto-sync active'}
-            >
-              <span className="live-status-dot" aria-hidden="true" />
-              <span className="live-status-label">Live Dashboard</span>
-            </div>
-
-            <AppearanceSwitch label="Dashboard appearance" value={theme} onChange={changeTheme} />
-          </div>
+          <AppearanceSwitch label="Dashboard appearance" value={theme} onChange={changeTheme} />
         </div>
       </header>
       <main id="public-report-content" tabIndex={-1} className="live-content" style={{ flex: 1 }}>
 
-        {unavailableModules.length > 0 && (
+        {unavailableModules.length > 0 && (activeTab !== 'ir-analytics' || analyticsView === 'ir') && (
           <div className="public-report-load-notice" role="status">
             <span>Could not refresh {unavailableModules.map(type => REPORT_NAMES[type]).join(' and ')}.</span>
             <button type="button" onClick={() => loadReports(true)}>Try again</button>
           </div>
         )}
         {activeTab === 'ir-analytics' && (
-          <IRAnalyticsDashboard agingReports={agingReports} monthlyReports={monthlyReports} legacyReports={legacyReports}
-            isLoading={ANALYTICS_MODULES.some(type => loadStatus[type] === 'loading')}
-            hasLoadError={unavailableModules.length > 0} />
+          <>
+            <div hidden={analyticsView !== 'ir'}>
+              <IRAnalyticsDashboard agingReports={agingReports} monthlyReports={monthlyReports} legacyReports={legacyReports}
+                isLoading={ANALYTICS_MODULES.some(type => loadStatus[type] === 'loading')}
+                hasLoadError={unavailableModules.length > 0}
+                onViewAgingBacklog={() => changeReportView('aging')}
+                onReviewAgingTickets={(ids) => handleCellClick('Active incidents aged 30+ days', ids)}
+                onViewCategoryTickets={handleCellClick}
+                dashboardSwitcher={analyticsView === 'ir' ? dashboardSwitcher : undefined} />
+            </div>
+            {analyticsView === 'sr' && <SRAnalyticsDashboard dashboardSwitcher={dashboardSwitcher} />}
+          </>
         )}
 
         {activeTab === 'weekly' && (
@@ -275,6 +312,7 @@ export default function PublicDashboardPage() {
           ) : (
             <SLAReportTable key={activeWeeklyReport.id} data={activeWeeklyReport.reportData}
               routedIncidents={activeWeeklyReport.routedIncidents} onCellClick={handleCellClick} isPublicView
+              requestKind={analyticsView} onSwitchRequestKind={switchRequestKind} requestViews={activeWeeklyReport.requestViews}
               periodControl={<ReportPeriodPicker label="Weekly SLA report period" reports={weeklyReports}
                 selectedId={activeWeeklyReport.id} onSelect={setSelectedWeeklyId} />} />
           )
@@ -295,29 +333,35 @@ export default function PublicDashboardPage() {
               routedIncidents={activeAgingReport.routedIncidents}
               accountName="Department Guest"
               isPublicView={true}
+              requestKind={analyticsView}
+              onSwitchRequestKind={switchRequestKind}
               periodControl={<ReportPeriodPicker label="Aging report period" reports={agingReports}
                 selectedId={activeAgingReport.id} onSelect={setSelectedAgingId} />}
             />
           )
         )}
         {activeTab === 'monthly' && (
-          !activeMonthlyReport ? (
+          !activeMonthlyReport || !monthlyView ? (
             <ReportPlaceholder status={loadStatus.monthly} loadingLabel="Loading monthly SLA reports…"
               icon="📊"
               title="No Published Monthly Reports"
-              description="There are no published monthly SLA reports yet. Generate and publish a monthly report from the Monthly Incident Report module to view it here."
+              description="Reports published from Monthly Review appear here."
               onRetry={() => loadReports(true)}
             />
           ) : (
             <MonthlyReportTable
               key={activeMonthlyReport.id}
-              data={activeMonthlyReport.reportData}
+              data={monthlyView}
+              requestKind={analyticsView}
               onCellClick={handleCellClick}
-              routedIncidents={activeMonthlyReport.routedIncidents}
+              routedIncidents={monthlyView.allTickets}
               isAdmin={false}
               isPublicView={true}
-              periodControl={<ReportPeriodPicker label="Monthly SLA report period" reports={monthlyReports}
-                selectedId={activeMonthlyReport.id} onSelect={setSelectedMonthlyId} />}
+              periodControl={<div className="report-request-controls">
+                <ReportPeriodPicker label="Monthly SLA report period" reports={monthlyReports}
+                  selectedId={activeMonthlyReport.id} onSelect={setSelectedMonthlyId} />
+                {dashboardSwitcher}
+              </div>}
             />
           )
         )}
@@ -352,25 +396,6 @@ export default function PublicDashboardPage() {
   );
 }
 
-
-function ReportPeriodPicker({ label, reports, selectedId, onSelect }: {
-  label: string;
-  reports: { id: string; period: string; title: string }[];
-  selectedId: string;
-  onSelect: (id: string) => void;
-}) {
-  const selected = reports.find((report) => report.id === selectedId);
-  return (
-    <select className="live-report-select" aria-label={label} value={selectedId} title={selected?.period || selected?.title}
-      onChange={(event) => onSelect(event.target.value)}>
-      {reports.map((report, index) => (
-        <option key={report.id} value={report.id}>
-          {report.period || report.title}{index === 0 ? ' (Latest)' : ''}
-        </option>
-      ))}
-    </select>
-  );
-}
 
 function LoadingState({ label }: { label: string }) {
   return (

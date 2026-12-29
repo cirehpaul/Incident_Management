@@ -1,5 +1,6 @@
 'use client';
 
+import { appPath } from '@/lib/app-path';
 import React from 'react';
 import { sdpDisplayId } from '@/lib/sdp/request-id';
 
@@ -14,7 +15,7 @@ export function RequestIdLink({ requestId, plain }: { requestId: string; plain?:
   return (
     <a
       className={className}
-      href={`/api/sdp/requests/${encodeURIComponent(requestId.trim())}`}
+      href={appPath(`/api/sdp/requests/${encodeURIComponent(requestId.trim())}`)}
       target="_blank"
       rel="noopener noreferrer"
       title={`Open ${requestId} in ServiceDesk Plus (new tab)`}

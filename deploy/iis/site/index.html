@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title data-app-name>CORE</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #edf4fb;
+      --surface: #fff;
+      --text: #10263b;
+      --muted: #3c5267;
+      --line: #b1c3d6;
+      --accent: #0b508e;
+      --accent-hover: #073c6e;
+      --focus: #0b68b1;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #101821;
+        --surface: #182534;
+        --text: #f0f6fc;
+        --muted: #bbccdd;
+        --line: #53697e;
+        --accent: #105e9d;
+        --accent-hover: #0d4d84;
+        --focus: #a9d7ff;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      display: grid;
+      min-height: 100dvh;
+      margin: 0;
+      padding: 24px;
+      place-items: center;
+      background: var(--page);
+      color: var(--text);
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+
+    main {
+      width: min(100%, 39rem);
+      padding: clamp(24px, 5vw, 48px);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+    }
+
+    h1 { margin: 0; font-size: clamp(2rem, 8vw, 3.5rem); line-height: 1; }
+    p { margin: 12px 0 28px; color: var(--muted); }
+    nav { display: flex; flex-wrap: wrap; gap: 12px; }
+    a {
+      padding: 10px 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--text);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    a:hover { background: var(--page); }
+    .primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .primary:hover { background: var(--accent-hover); }
+    a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 data-app-name>CORE</h1>
+    <p data-app-description>Centralized Overview and Reporting Engine</p>
+    <nav aria-label="Applications">
+      <a class="primary" href="https://sdstestwebapp.equicom.com/core/sign-in">Admin sign-in</a>
+      <a href="https://sdstestwebapp.equicom.com/core/public-dashboard">Public dashboard</a>
+    </nav>
+  </main>
+</body>
+</html>

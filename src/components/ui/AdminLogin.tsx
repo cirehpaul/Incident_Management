@@ -1,13 +1,15 @@
 'use client';
 
-import { Eye, EyeOff, LockKeyhole, LogIn, UserRound } from 'lucide-react';
+import { appPath } from '@/lib/app-path';
+import { CircleAlert, Eye, EyeOff, LockKeyhole, LogIn, UserRound } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { Account } from '@/lib/auth';
-import { IncidentLogo } from './IncidentLogo';
+import { APP_FULL_NAME, APP_NAME } from '@/lib/branding';
+import { AppLogo } from './AppLogo';
 
-export function AdminLogin({ onLogin }: { onLogin: (account: Account) => void }) {
+export function AdminLogin({ onLogin, initialError = '' }: { onLogin: (account: Account) => void; initialError?: string }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [showPassword, setShowPassword] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -17,7 +19,7 @@ export function AdminLogin({ onLogin }: { onLogin: (account: Account) => void })
     setBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/auth/session', {
+      const response = await fetch(appPath('/api/auth/session'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: form.get('username'), password: form.get('password') }),
@@ -39,10 +41,10 @@ export function AdminLogin({ onLogin }: { onLogin: (account: Account) => void })
     <main className="admin-login">
       <div className="admin-login-layout">
         <div className="admin-login-brand-panel">
-          <IncidentLogo variant="login" />
+          <AppLogo variant="login" />
           <div>
-            <p className="admin-kicker">Incident Management</p>
-            <p className="admin-login-brand">SMAC Reporting</p>
+            <p className="core-wordmark admin-login-brand">{APP_NAME}</p>
+            <p className="admin-login-brand-description">{APP_FULL_NAME}</p>
           </div>
         </div>
         <form className="admin-login-form admin-form" aria-labelledby="sign-in-title" onSubmit={submit}>
@@ -72,7 +74,12 @@ export function AdminLogin({ onLogin }: { onLogin: (account: Account) => void })
               </button>
             </div>
           </div>
-          {error && <p className="admin-error" role="alert">{error}</p>}
+          {error && (
+            <p className="admin-error" role="alert">
+              <CircleAlert size={16} aria-hidden="true" />
+              <span>{error}</span>
+            </p>
+          )}
           <button className="admin-primary" type="submit" disabled={busy}>
             <LogIn size={18} aria-hidden="true" /> {busy ? 'Signing in…' : 'Sign in'}
           </button>

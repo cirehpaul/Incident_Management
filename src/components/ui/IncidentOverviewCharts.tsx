@@ -1,8 +1,8 @@
 'use client';
 
-import { useId } from 'react';
-import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react';
-import type { TimeSeriesPoint } from '@/types/ir-analytics';
+import { useId, useState } from 'react';
+import { ArrowDownRight, ArrowUpRight, ChevronDown, Minus } from 'lucide-react';
+import { ANALYTICS_TOP_COUNT, type TimeSeriesPoint } from '@/types/ir-analytics';
 import { AnalyticsClearButton } from './AnalyticsClearButton';
 import './incident-overview-charts.css';
 
@@ -12,33 +12,50 @@ export interface IncidentStatusCount {
 }
 
 export function IncidentOverviewCharts({
-  trend, statuses, unavailable = false, compact = false, selectedMonth, onMonthSelect, onStatusSelect, onClearTrend, onClearStatus,
+  trend, statuses, unavailable = false, compact = false, incidentTotal, selectedMonth, onMonthSelect, onStatusSelect, onClearTrend, onClearStatus, serviceRequests = false, statusFirst = false,
 }: {
   trend?: TimeSeriesPoint[];
   statuses?: IncidentStatusCount[];
   unavailable?: boolean;
   compact?: boolean;
+  incidentTotal?: number;
   selectedMonth?: string;
   onMonthSelect?: (label: string) => void;
   onStatusSelect?: (label: string) => void;
   onClearTrend?: () => void;
   onClearStatus?: () => void;
+  serviceRequests?: boolean;
+  statusFirst?: boolean;
 }) {
   const heading = useId();
+  const statusPanel = (
+    <StatusBreakdown data={statuses} unavailable={unavailable} groupOverflow={compact} onSelect={onStatusSelect}
+      onClear={onClearStatus} title={serviceRequests ? 'Request Status Breakdown' : 'Status breakdown'} />
+  );
 
   return (
     <div className="incident-overview" data-compact={compact || undefined}>
       <div className="incident-overview-grid">
+        {statusFirst && statusPanel}
         <section className="incident-activity" aria-labelledby={heading}>
           <div className="analytics-panel-heading">
-            <h2 id={heading} tabIndex={-1}>Incident volume over time</h2>
+            <h2 id={heading} tabIndex={-1}>{serviceRequests ? 'Service Request Volume Over Time' : 'Incident volume over time'}</h2>
             <AnalyticsClearButton onClear={onClearTrend} />
           </div>
-          {trend ? <IncidentTrend trend={trend} compact={compact} selectedMonth={selectedMonth} onSelect={onMonthSelect} /> : (
-            <p className="incident-trend-empty" role="status">{unavailable ? 'Incident volume is unavailable.' : 'Loading incident activity…'}</p>
+          {trend && incidentTotal !== undefined && (
+            <p className="analytics-chart-coverage">
+              {trend.reduce((sum, point) => sum + point.value, 0).toLocaleString()} of {incidentTotal.toLocaleString()} {serviceRequests ? 'service requests' : 'incidents'} in the months shown
+            </p>
+          )}
+          {trend ? <IncidentTrend trend={trend} compact={compact} selectedMonth={selectedMonth} onSelect={onMonthSelect} serviceRequests={serviceRequests} /> : (
+            <p className="incident-trend-empty" role="status">
+              {unavailable
+                ? (serviceRequests ? 'Service request volume is unavailable.' : 'Incident volume is unavailable.')
+                : (serviceRequests ? 'Loading service request activity…' : 'Loading incident activity…')}
+            </p>
           )}
         </section>
-        <StatusBreakdown data={statuses} unavailable={unavailable} onSelect={onStatusSelect} onClear={onClearStatus} />
+        {!statusFirst && statusPanel}
       </div>
     </div>
   );
@@ -62,35 +79,44 @@ const donutLeaderRadius = donutRadius + 7;
 const donutCalloutWidth = 17.5;
 const donutHoleRatio = .68;
 
-function StatusBreakdown({ data, unavailable, onSelect, onClear }: {
+function StatusBreakdown({ data, unavailable, groupOverflow, onSelect, onClear, title }: {
   data?: IncidentStatusCount[];
   unavailable: boolean;
+  groupOverflow: boolean;
   onSelect?: (label: string) => void;
   onClear?: () => void;
+  title: string;
 }) {
   const heading = useId();
+  const breakdownId = useId();
+  const [expanded, setExpanded] = useState(false);
   const order = (label: string | null) => {
     if (label === null) return primaryStatuses.length + 1;
     const index = primaryStatuses.indexOf(label.toLowerCase());
     return index < 0 ? primaryStatuses.length : index;
   };
   const statuses = [...(data ?? [])].sort((a, b) =>
-    order(a.label) - order(b.label) || b.count - a.count || (a.label ?? '').localeCompare(b.label ?? ''));
+    (groupOverflow ? 0 : order(a.label) - order(b.label)) || b.count - a.count || (a.label ?? '').localeCompare(b.label ?? ''));
   const total = statuses.reduce((sum, { count }) => sum + count, 0);
+  const others = groupOverflow ? statuses.slice(ANALYTICS_TOP_COUNT) : [];
+  const visible = statuses.slice(0, statuses.length - others.length).map((status) => ({ ...status, isOthers: false }));
+  if (others.length) {
+    visible.push({ label: 'Others', count: others.reduce((sum, status) => sum + status.count, 0), isOthers: true });
+  }
   let offset = 0;
   let extraIndex = 0;
-  const slices = statuses.map(({ label, count }) => {
-    const key = label?.toLowerCase() ?? '';
-    const color = label === null ? 'var(--status-missing)' :
-      primaryStatusColors.get(key) ?? extraStatusColors[extraIndex++ % extraStatusColors.length];
-    const share = count / total * 100;
+  const slices = visible.map(({ label, count, isOthers }) => {
+    const key = isOthers ? 'overflow' : `status:${label?.toLowerCase() ?? ''}`;
+    const color = isOthers || label === null ? 'var(--status-missing)' :
+      primaryStatusColors.get(label.toLowerCase()) ?? extraStatusColors[extraIndex++ % extraStatusColors.length];
+    const share = total ? count / total * 100 : 0;
     const start = offset;
     offset += share;
     const angle = (start + offset) * Math.PI / 100;
     const horizontal = Math.sin(angle);
     const vertical = -Math.cos(angle);
     return {
-      key, name: label ?? 'No status', count, start, share, color, fill: `${color} ${start}% ${offset}%`,
+      key, name: label ?? 'No status', count, start, share, color, isOthers, fill: `${color} ${start}% ${offset}%`,
       x: donutWidth / 2 + horizontal * donutRadius,
       y: donutHeight / 2 + vertical * donutRadius,
       elbowX: donutWidth / 2 + horizontal * donutLeaderRadius,
@@ -98,6 +124,14 @@ function StatusBreakdown({ data, unavailable, onSelect, onClear }: {
     };
   });
   const StatusRow = onSelect ? 'button' : 'div';
+  function activateStatus(name: string, isOthers = false) {
+    if (isOthers) {
+      setExpanded((previous) => !previous);
+    } else {
+      setExpanded(false);
+      onSelect?.(name);
+    }
+  }
   const callouts = ['left', 'right'].flatMap((side) => {
     const isRight = side === 'right';
     // Keep labels from colliding on narrow cards. Every category remains visible in the list.
@@ -118,7 +152,7 @@ function StatusBreakdown({ data, unavailable, onSelect, onClear }: {
   return (
     <section className="incident-breakdown" aria-labelledby={heading}>
       <div className="analytics-panel-heading">
-        <h2 id={heading} tabIndex={-1}>Status breakdown</h2>
+        <h2 id={heading} tabIndex={-1}>{title}</h2>
         <AnalyticsClearButton onClear={onClear} />
       </div>
       <div className="incident-breakdown-layout">
@@ -137,12 +171,12 @@ function StatusBreakdown({ data, unavailable, onSelect, onClear }: {
               // Fan out from parallel rails beyond the ring so leaders keep their order.
               return <polyline key={key} points={`${x},${y} ${elbowX},${elbowY} ${railX},${elbowY} ${endX - direction * 3},${labelY} ${endX},${labelY}`} vectorEffect="non-scaling-stroke" />;
             })}
-            {onSelect && slices.map(({ key, name, start, share }) => (
+            {onSelect && slices.map(({ key, name, start, share, isOthers }) => (
               <circle key={key} className="incident-donut-target" cx={donutWidth / 2} cy={donutHeight / 2}
                 r={donutRadius * (1 + donutHoleRatio) / 2} strokeWidth={donutRadius * (1 - donutHoleRatio)}
                 pathLength={100} strokeDasharray={`${share} 100`} strokeDashoffset={-start}
                 transform={`rotate(-90 ${donutWidth / 2} ${donutHeight / 2})`}
-                onClick={() => onSelect(name)} />
+                onClick={() => activateStatus(name, isOthers)} />
             ))}
           </svg>
           {callouts.map(({ key, name, count, side, labelY }) => (
@@ -158,14 +192,28 @@ function StatusBreakdown({ data, unavailable, onSelect, onClear }: {
         </div>
         {slices.length > 0 ? (
           <ul className="incident-statuses">
-            {slices.map(({ key, name, count, share, color }) => (
-              <li key={key} data-status={key}>
-                <StatusRow className="incident-status-row" type={onSelect ? 'button' : undefined} onClick={onSelect ? () => onSelect(name) : undefined}>
-                  <span>{name}</span><strong>{count.toLocaleString()}</strong>
+            {slices.map(({ key, name, count, share, color, isOthers }) => (
+              <li key={key} data-status={isOthers ? undefined : key.slice('status:'.length)}>
+                <StatusRow className="incident-status-row" type={onSelect ? 'button' : undefined}
+                  aria-expanded={isOthers ? expanded : undefined} aria-controls={isOthers ? breakdownId : undefined}
+                  onClick={onSelect ? () => activateStatus(name, isOthers) : undefined}>
+                  <span>{name}{isOthers && <ChevronDown className="analytics-overflow-chevron" size={14} aria-hidden="true" />}</span>
+                  <strong>{count.toLocaleString()}</strong>
                   <span className="incident-status-track" aria-hidden="true">
                     <span style={{ width: `${share}%`, backgroundColor: color }} />
                   </span>
                 </StatusRow>
+                {isOthers && (
+                  <ul id={breakdownId} className="analytics-chart-breakdown analytics-overflow-breakdown" aria-label="Other statuses" hidden={!expanded}>
+                    {expanded && others.map(({ label, count }) => (
+                      <li key={label ?? ''}>
+                        <button type="button" onClick={() => activateStatus(label ?? 'No status')}>
+                          <span>{label ?? 'No status'}</span><strong>{count.toLocaleString()}</strong>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>
@@ -175,14 +223,15 @@ function StatusBreakdown({ data, unavailable, onSelect, onClear }: {
   );
 }
 
-function IncidentTrend({ trend, compact, selectedMonth, onSelect }: {
+export function IncidentTrend({ trend, compact, selectedMonth, onSelect, serviceRequests = false }: {
   trend: TimeSeriesPoint[];
   compact: boolean;
   selectedMonth?: string;
   onSelect?: (label: string) => void;
+  serviceRequests?: boolean;
 }) {
   const fill = useId();
-  if (!trend.length) return <p className="incident-trend-empty">No dated incidents to chart.</p>;
+  if (!trend.length) return <p className="incident-trend-empty">{serviceRequests ? 'No dated service requests to chart.' : 'No dated incidents to chart.'}</p>;
   const latest = trend[trend.length - 1];
   const previous = trend[trend.length - 2];
   const change = latest.value - (previous?.value ?? latest.value);
@@ -220,11 +269,11 @@ function IncidentTrend({ trend, compact, selectedMonth, onSelect }: {
         )}
         <div>
           <dt>Peak in chart</dt>
-          <dd>{peak.value.toLocaleString()} {peak.value === 1 ? 'ticket' : 'tickets'}</dd>
+          <dd>{peak.value.toLocaleString()} {serviceRequests ? (peak.value === 1 ? 'service request' : 'service requests') : (peak.value === 1 ? 'ticket' : 'tickets')}</dd>
           <dd>{compact ? `(${peak.label})` : peak.label}</dd>
         </div>
       </dl>
-      <figure className="incident-trend" aria-label="Monthly incident counts">
+      <figure className="incident-trend" aria-label={serviceRequests ? 'Monthly service request counts' : 'Monthly incident counts'}>
         <div className="incident-trend-axis" aria-hidden="true">
           {ticks.map((tick) => <span key={tick}>{tick.toLocaleString()}</span>)}
         </div>
@@ -248,7 +297,7 @@ function IncidentTrend({ trend, compact, selectedMonth, onSelect }: {
               style={{ left: `${x / width * 100}%`, top: `${y / height * 100}%` }}
               data-high={y < height / 4}
               aria-pressed={onSelect ? selectedMonth === label : undefined}
-              aria-label={`${label}, ${value.toLocaleString()} ${value === 1 ? 'incident' : 'incidents'}`}
+              aria-label={`${label}, ${value.toLocaleString()} ${serviceRequests ? (value === 1 ? 'service request' : 'service requests') : (value === 1 ? 'incident' : 'incidents')}`}
               onClick={(event) => onSelect ? onSelect(label) : event.currentTarget.focus()}>
               <span aria-hidden="true">{label} · {value.toLocaleString()}</span>
             </button>

@@ -1,12 +1,13 @@
 'use client';
 
+import { appPath } from '@/lib/app-path';
 import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { AUDIT_ACTION_LABELS, type AuditPage } from '@/types/audit';
 import './user-management.css';
 
 const targetLabels = { account: 'Account', session: 'Session', weekly: 'Weekly report', monthly: 'Monthly report', aging: 'Aging report', reports: 'Reports', incident: 'Incident', department: 'Departments', analytics: 'IR analytics' };
-const reasonLabels = { invalid_credentials: 'Incorrect sign-in details', rate_limited: 'Too many attempts', username_unavailable: 'Username already in use', invalid_input: 'Invalid input' };
+const reasonLabels = { invalid_credentials: 'Incorrect sign-in details', rate_limited: 'Too many attempts', account_locked: 'Account locked', username_unavailable: 'Username already in use', invalid_input: 'Invalid input' };
 const formatTime = (timestamp: string) => new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Taipei' }).format(new Date(timestamp));
 
 export function AuditLog({ revision = 0 }: { revision?: number }) {
@@ -28,7 +29,7 @@ export function AuditLog({ revision = 0 }: { revision?: number }) {
       try {
         const params = new URLSearchParams({ query, group, outcome });
         if (cursor) params.set('cursor', cursor);
-        const response = await fetch(`/api/admin/audit?${params}`, { cache: 'no-store', signal: controller.signal });
+        const response = await fetch(appPath(`/api/admin/audit?${params}`), { cache: 'no-store', signal: controller.signal });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not load audit logs.');
         if (!controller.signal.aborted) setData(result);

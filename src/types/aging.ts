@@ -65,9 +65,12 @@ export interface AgingSLATotals {
 export interface PreviousWeekAging {
   teamTotals: Record<string, number | null>;
   grandTotal: number | null;
+  ecsSdsTeamTotals?: Record<string, number | null>;
+  ecsIssTeamTotals?: Record<string, number | null>;
   sla?: PreviousWeekSLA;
   sourcePeriod?: string;
   sourceReportId?: string;
+  serviceRequests?: Omit<PreviousWeekAging, 'serviceRequests'>;
 }
 
 export interface AgingRemarksRow {

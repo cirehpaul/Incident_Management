@@ -1,0 +1,22 @@
+$kind: http-request
+order: 1000
+url: '{{baseUrl}}/api/reports/weekly'
+method: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      const report = pm.response.json().reports.find(row => row.period === pm.collectionVariables.get('reportPeriod'));
+      pm.test('The selected period has both summary views', () => {
+        pm.response.to.have.status(200);
+        pm.expect(report.requestViews.ir.reportPeriod).to.equal(report.period);
+        pm.expect(report.requestViews.sr.reportPeriod).to.equal(report.period);
+      });
+      pm.test('Each summary contains only its expected ticket', () => {
+        pm.expect(report.requestViews.ir.currentWeek.firstResponseTotal.incidentIds).to.eql([pm.collectionVariables.get('incidentId')]);
+        pm.expect(report.requestViews.sr.currentWeek.firstResponseTotal.incidentIds).to.eql([pm.collectionVariables.get('serviceRequestId')]);
+      });
+      pm.test('The published views omit private ticket details', () => {
+        pm.expect(report).not.to.have.property('routedIncidents');
+        pm.expect(JSON.stringify(report.requestViews)).not.to.match(/"(?:rawData|description|sourceTeam|reportTechnician)":/);
+      });

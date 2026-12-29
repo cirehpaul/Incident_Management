@@ -1,6 +1,7 @@
 ﻿import type { Incident } from '@/types/incident';
 import type {
   AgingBucket,
+  AgingReportData,
   TeamAgingResult,
   AgingSLARow,
   AgingSLATotals,
@@ -10,7 +11,7 @@ import type {
 } from '@/types/aging';
 import { AGING_BUCKET_ORDER } from '@/types/aging';
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
-import { getIncidentTeam, getReportTeamOrder } from '@/lib/report/teams';
+import { getReportTeamOrder, groupReportIncidentsByTeam } from '@/lib/report/teams';
 
 export function toValidDate(val: unknown): Date | null {
   if (val === undefined || val === null || val === '' || typeof val === 'boolean') return null;
@@ -91,6 +92,7 @@ export function toValidDate(val: unknown): Date | null {
  * Determine whether a team or incident belongs to ISS (24/7 SLA, no after-hours exception).
  */
 export function isISSTeam(teamName?: string | null, inc?: Incident): boolean {
+  if (inc?.reportTechnician) return /\b(?:iss|binondo|makati)\b/i.test(inc.reportTechnician);
   const t = (teamName || inc?.assignedTeam || inc?.sourceTeam || '').toLowerCase().trim();
   const tech = (
     (typeof inc?.rawData?.['Technician'] === 'string' ? inc.rawData['Technician'] : '') ||
@@ -196,17 +198,12 @@ export function calculateAgingDistribution(
   teamOrder: string[] = REPORT_TEAMS,
   referenceDate: Date = new Date()
 ): TeamAgingResult[] {
-  const grouped: Record<string, Incident[]> = {};
-  for (const inc of incidents) {
-    const team = getIncidentTeam(inc);
-    if (!grouped[team]) grouped[team] = [];
-    grouped[team].push(inc);
-  }
+  const grouped = groupReportIncidentsByTeam(incidents);
 
   const results: TeamAgingResult[] = [];
 
   for (const team of getReportTeamOrder(incidents, teamOrder)) {
-    const teamIncidents = grouped[team] || [];
+    const teamIncidents = grouped.get(team) ?? [];
     const buckets = createEmptyBuckets();
     const bucketIncidentIds = createEmptyBucketIds();
     const incidentIds: string[] = [];
@@ -242,12 +239,7 @@ export function calculateAgingSLA(
   teamOrder: string[] = REPORT_TEAMS,
   referenceDate: Date = new Date()
 ): { rows: AgingSLARow[]; totals: AgingSLATotals } {
-  const grouped: Record<string, Incident[]> = {};
-  for (const inc of incidents) {
-    const team = getIncidentTeam(inc);
-    if (!grouped[team]) grouped[team] = [];
-    grouped[team].push(inc);
-  }
+  const grouped = groupReportIncidentsByTeam(incidents);
 
   const rows: AgingSLARow[] = [];
   let grandTotalIRs = 0;
@@ -257,7 +249,7 @@ export function calculateAgingSLA(
   let grandRTPassed = 0;
 
   for (const team of getReportTeamOrder(incidents, teamOrder)) {
-    const teamIncidents = grouped[team] || [];
+    const teamIncidents = grouped.get(team) ?? [];
     const totalIRs = teamIncidents.length;
 
     const frFailedIds: string[] = [];
@@ -331,20 +323,33 @@ export function calculateAgingSLA(
 }
 
 
+export function refreshAgingTotals(data: AgingReportData, incidents: Incident[], slaOnly = false): AgingReportData {
+  const referenceDate = toValidDate(data.asOf) ?? toValidDate(data.generatedAt);
+  if (!referenceDate) throw new Error('This report is missing its Aging as of date.');
+  const open = filterOpenIncidents(incidents);
+  const teamOrder = getReportTeamOrder(open, data.teamOrder ?? REPORT_TEAMS);
+  const { rows: slaRows, totals: slaTotals } = calculateAgingSLA(open, teamOrder, referenceDate);
+  if (slaOnly) return { ...data, slaRows, slaTotals, teamOrder };
+
+  const agingRows = calculateAgingDistribution(open, teamOrder, referenceDate);
+  return {
+    ...data,
+    teamOrder, slaRows, slaTotals, agingRows,
+    agingGrandTotal: agingRows.reduce((sum, row) => sum + row.totalAging, 0),
+  };
+}
+
 export function calculatePreviousWeekAging(
   incidents: Incident[],
   teamOrder: string[] = REPORT_TEAMS
 ): PreviousWeekAging {
-  const grouped: Record<string, number> = {};
+  const grouped = new Map<string, number>();
   for (const inc of incidents) {
     const team = inc.assignedTeam;
-    grouped[team] = (grouped[team] || 0) + 1;
+    grouped.set(team, (grouped.get(team) ?? 0) + 1);
   }
 
-  const teamTotals: Record<string, number | null> = {};
-  for (const team of teamOrder) {
-    teamTotals[team] = grouped[team] ?? null;
-  }
+  const teamTotals = Object.fromEntries(teamOrder.map(team => [team, grouped.get(team) ?? null]));
 
   return {
     teamTotals,
@@ -406,7 +411,14 @@ export function calculateAgingDays(createdTime: unknown, referenceDate: unknown 
   return Math.max(0, Math.round((referenceDay - createdDay) / (1000 * 60 * 60 * 24)));
 }
 
+export function getAutomaticRemarksTeam(category?: string): string | undefined {
+  return category && /^operational\s+issues?$/i.test(category.trim()) ? 'ECS HR' : undefined;
+}
+
 export function formatResponsibleOrDependency(incident: Incident): string {
+  const automaticTeam = getAutomaticRemarksTeam(incident.category);
+  if (automaticTeam) return automaticTeam;
+
   const assignedTeam = incident.assignedTeam || incident.sourceTeam || 'Not Assigned';
 
   const allText = [

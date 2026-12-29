@@ -5,10 +5,10 @@ import { recordAudit } from '@/lib/server/audit';
 import { getServerStoredIRAnalytics, saveServerStoredIRAnalytics } from '@/lib/server/storage';
 
 export async function GET() {
-  const denied = requireAdmin();
+  const denied = await requireAdmin();
   if (denied) return denied;
   try {
-    const data = getServerStoredIRAnalytics();
+    const data = await getServerStoredIRAnalytics();
     return NextResponse.json({
       success: true,
       data: data || { batches: [], tickets: [] },
@@ -17,7 +17,7 @@ export async function GET() {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve IR analytics',
+        error: 'Failed to retrieve IR analytics',
       },
       { status: 500 }
     );
@@ -25,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const denied = requireAdmin(request);
+  const denied = await requireAdmin(request);
   if (denied) return denied;
   try {
     const body = await request.json();
@@ -35,8 +35,8 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    saveServerStoredIRAnalytics(body);
-    recordAudit(getAdminSession(), 'analytics.saved', { type: 'analytics' });
+    await saveServerStoredIRAnalytics(body);
+    await recordAudit(await getAdminSession(), 'analytics.saved', { type: 'analytics' });
     return NextResponse.json({
       success: true,
       message: 'IR analytics persisted to server successfully',
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to save IR analytics',
+        error: 'Failed to save IR analytics',
       },
       { status: 500 }
     );

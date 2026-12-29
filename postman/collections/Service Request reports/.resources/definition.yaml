@@ -1,0 +1,6 @@
+$kind: collection
+name: Service Request reports
+description: Checks that standalone upload is closed and retained IR transfers can still be published. Run only against an isolated CORE instance using a test admin session.
+variables:
+  baseUrl: http://127.0.0.1:4328
+  adminSession: ''

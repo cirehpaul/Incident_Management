@@ -3,18 +3,19 @@ import { getAdminSession, requireAdmin } from '@/lib/server/auth';
 import { recordAudit } from '@/lib/server/audit';
 import { isReportCategory, isStoredReport, listArchive, removeFromArchive, storeArchive } from '@/lib/server/archive';
 import { saveServerStoredMonthlyReport, saveServerStoredWeeklyReport } from '@/lib/server/storage';
-import { isWeeklyReportData, toPublicWeeklyReport } from '@/lib/report/weekly-publication';
+import { isWeeklyReportData, toPublicWeeklyReport, toPublicWeeklyRequestViews } from '@/lib/report/weekly-publication';
+import { toWeeklyRequestAnalytics } from '@/lib/server/weekly-request-analytics';
 
 export const dynamic = 'force-dynamic';
 
-export function GET() {
-  const denied = requireAdmin();
+export async function GET() {
+  const denied = await requireAdmin();
   if (denied) return denied;
-  return NextResponse.json({ reports: listArchive() }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ reports: await listArchive() }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {
-  const denied = requireAdmin(request);
+  const denied = await requireAdmin(request);
   if (denied) return denied;
   const body = await request.json().catch(() => null);
   if (!Array.isArray(body?.reports) || body.reports.length > 100 || !body.reports.every(isStoredReport)) {
@@ -45,20 +46,25 @@ export async function POST(request: Request) {
   )) {
     return NextResponse.json({ error: 'Invalid Weekly publication request. Check the report period and SLA totals.' }, { status: 400 });
   }
-  const account = getAdminSession();
+  const account = await getAdminSession();
   const reports = importLegacy ? body.reports : body.reports.map((report: import('@/lib/storage/report-storage').StoredReport) => ({
     ...report, author: account?.name,
   }));
-  if (!storeArchive(reports, importLegacy, expectedSavedAt)) {
+  if (!await storeArchive(reports, importLegacy, expectedSavedAt)) {
     return NextResponse.json({ error: 'This archive entry changed or was deleted. Reopen it from Archive before saving again.' }, { status: 409 });
   }
-  if (reports.length) recordAudit(account, importLegacy ? 'report.imported' : 'report.archived', { type: 'reports', count: reports.length });
+  if (reports.length) await recordAudit(account, importLegacy ? 'report.imported' : 'report.archived', { type: 'reports', count: reports.length });
   if (weeklyPublication) {
-    const { id, title, period, savedAt, reportData } = reports[0];
+    const { id, title, period, savedAt, reportData, routedIncidents } = reports[0];
     try {
-      saveServerStoredWeeklyReport({ id, title, period, savedAt, reportData: toPublicWeeklyReport(reportData) });
-      recordAudit(account, 'report.published', { type: 'weekly', id });
-      return NextResponse.json({ publication: 'updated' });
+      const published = await saveServerStoredWeeklyReport({
+        id, title, period, savedAt,
+        reportData: toPublicWeeklyReport({ ...reportData, ecsSds: undefined, ecsIss: undefined }, routedIncidents),
+        requestViews: toPublicWeeklyRequestViews(reportData, routedIncidents),
+        requestAnalytics: toWeeklyRequestAnalytics(reportData, routedIncidents),
+      }, { id, savedAt });
+      if (published) await recordAudit(account, 'report.published', { type: 'weekly', id });
+      return NextResponse.json({ publication: published ? 'updated' : 'unchanged' });
     } catch (error) {
       console.error('Could not update the Weekly publication:', error);
       return NextResponse.json({ publication: 'failed' });
@@ -67,10 +73,10 @@ export async function POST(request: Request) {
   if (monthlyPublication) {
     const { id, title, period, author, savedAt, reportData, routedIncidents } = reports[0];
     try {
-      const published = saveServerStoredMonthlyReport({
+      const published = await saveServerStoredMonthlyReport({
         id, title, period, savedBy: author, savedAt, reportData, routedIncidents,
-      }, monthlyPublication === 'update');
-      if (published) recordAudit(account, 'report.published', { type: 'monthly', id });
+      }, monthlyPublication === 'update', { id, savedAt });
+      if (published) await recordAudit(account, 'report.published', { type: 'monthly', id });
       return NextResponse.json({ publication: published ? 'updated' : 'unchanged' });
     } catch (error) {
       console.error('Could not update the Monthly publication:', error);
@@ -81,12 +87,15 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const denied = requireAdmin(request);
+  const denied = await requireAdmin(request);
   if (denied) return denied;
   const body = await request.json().catch(() => null);
   if (!isReportCategory(body?.type) || typeof body.id !== 'string') {
     return NextResponse.json({ error: 'Invalid report selection.' }, { status: 400 });
   }
-  if (removeFromArchive(body.type, body.id)) recordAudit(getAdminSession(), 'report.deleted', { type: body.type, id: body.id });
+  const account = await getAdminSession();
+  if (await removeFromArchive(body.type, body.id)) {
+    await recordAudit(account, 'report.deleted', { type: body.type, id: body.id });
+  }
   return new NextResponse(null, { status: 204 });
 }

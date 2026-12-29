@@ -1,0 +1,17 @@
+$kind: http-request
+order: 1000
+url: '{{baseUrl}}/api/admin/service-request-reports'
+method: POST
+headers:
+  Origin: '{{baseUrl}}'
+  Content-Type: application/json
+settings:
+  disableCookies: true
+body:
+  type: json
+  content: '{}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Uploading requires an administrator session', () => pm.response.to.have.status(401));

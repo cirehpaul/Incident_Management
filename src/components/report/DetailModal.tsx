@@ -24,7 +24,7 @@ export function DetailModal({ isOpen, title, incidentIds, onClose }: DetailModal
         </div>
         <div className="modal-body">
           <p className="modal-count">
-            <strong>{incidentIds.length}</strong> incident{incidentIds.length !== 1 ? 's' : ''}
+            Total Tickets: <strong>{incidentIds.length}</strong>
           </p>
           <div className="modal-list">
             {incidentIds.map((id) => (
@@ -34,7 +34,7 @@ export function DetailModal({ isOpen, title, incidentIds, onClose }: DetailModal
             ))}
           </div>
           {incidentIds.length === 0 && (
-            <p className="modal-empty">No incidents in this category.</p>
+            <p className="modal-empty">No tickets in this category.</p>
           )}
         </div>
       </div>

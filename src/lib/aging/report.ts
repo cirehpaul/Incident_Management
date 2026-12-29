@@ -2,7 +2,7 @@
 import type { AgingReportData, PreviousWeekAging, RemarksTableData } from '@/types/aging';
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
 import { extractAgingFromStored, getPriorAgingReports, getStoredReports } from '@/lib/storage/report-storage';
-import { buildRemarksTableData, calculateAgingDistribution, calculateAgingSLA, filterOpenIncidents, toValidDate } from './calculator';
+import { buildRemarksTableData, calculateAgingDistribution, calculateAgingSLA, filterOpenIncidents, refreshAgingTotals, toValidDate } from './calculator';
 import { getReportTeamOrder } from '@/lib/report/teams';
 import { normalizeReportRequestId, type ReportTicketEdit } from '@/lib/report/ticket-edits';
 import { carryForwardAgingRemarks, createAgingReportId } from './snapshot';
@@ -84,23 +84,12 @@ export function removeAgingRemarksTicket(remarks: RemarksTableData, requestId: s
 }
 
 export function refreshAgingTicketTotals(data: AgingReportData, incidents: Incident[], edit: ReportTicketEdit): AgingReportData {
-  const referenceDate = toValidDate(data.asOf) ?? toValidDate(data.generatedAt);
-  if (!referenceDate) throw new Error('This report is missing its Aging as of date.');
-  const open = filterOpenIncidents(incidents);
-  const teamOrder = getReportTeamOrder(open, data.teamOrder);
-  const { rows: slaRows, totals: slaTotals } = calculateAgingSLA(open, teamOrder, referenceDate);
-  if (edit.approval) return { ...data, slaRows, slaTotals, teamOrder };
-
-  const agingRows = calculateAgingDistribution(open, teamOrder, referenceDate);
-  const deletedId = normalizeReportRequestId(edit.requestId);
+  const refreshed = refreshAgingTotals(data, incidents, Boolean(edit.approval));
+  if (edit.technician || edit.approval || edit.requestKind) return refreshed;
+  const transferredId = normalizeReportRequestId(edit.requestId);
   return {
-    ...data,
-    teamOrder,
-    slaRows,
-    slaTotals,
-    agingRows,
-    agingGrandTotal: agingRows.reduce((sum, row) => sum + row.totalAging, 0),
+    ...refreshed,
     remarksTable: data.remarksTable && removeAgingRemarksTicket(data.remarksTable, edit.requestId),
-    highImpactIncidents: data.highImpactIncidents?.filter((ticket) => normalizeReportRequestId(ticket.requestId) !== deletedId),
+    highImpactIncidents: data.highImpactIncidents?.filter((ticket) => normalizeReportRequestId(ticket.requestId) !== transferredId),
   };
 }

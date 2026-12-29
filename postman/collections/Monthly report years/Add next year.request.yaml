@@ -1,0 +1,23 @@
+$kind: http-request
+order: 3000
+url: '{{baseUrl}}/api/admin/monthly-report-years'
+method: PUT
+headers:
+  Cookie: 'smac_admin_session={{adminSession}}'
+  Origin: '{{baseUrl}}'
+  Content-Type: application/json
+body:
+  type: json
+  content: '{"year": {{requestedYear}}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('The saved monthly reports control availability of the next year', () => {
+        const status = Number(pm.variables.get('expectedStatus'));
+        pm.response.to.have.status(status);
+        const result = pm.response.json();
+        const requested = Number(pm.variables.get('requestedYear'));
+        const previous = Number(pm.variables.get('lastYear'));
+        pm.expect(result.lastYear).to.equal(status === 200 ? Math.max(previous, requested) : previous);
+      });

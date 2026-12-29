@@ -41,6 +41,7 @@ if (!qaVpnAddresses.every(address => isIPv4(address) && address !== '0.0.0.0' &&
 const lanPeers = new BlockList();
 lanPeers.addSubnet(lanAddress, Number(prefix));
 for (const address of qaVpnAddresses) lanPeers.addAddress(address);
+process.env.CORE_STORAGE = 'file';
 const app = next({ dev: false, dir: path.join(__dirname, '..'), hostname: loopback, port: localPort });
 const handle = app.getRequestHandler();
 

@@ -40,8 +40,17 @@ export const DEFAULT_COLUMN_MAPPING: ColumnMapping = {
   recentUpdate: 'Recent Update',
 };
 
+export type RequestKind = 'ir' | 'sr';
+
+export interface TicketCounts {
+  total: number;
+  open: number;
+  closed: number;
+}
+
 export interface Incident {
   requestId: string;
+  requestKind?: RequestKind;
 
   sourceTeam: string;
 
@@ -58,6 +67,7 @@ export interface Incident {
   recentUpdate?: string;
 
   assignedTeam: string;
+  reportTechnician?: string;
 
   routingReason: string;
 

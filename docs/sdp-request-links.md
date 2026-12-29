@@ -1,8 +1,9 @@
 # ServiceDesk Plus request links
 
-Request IDs in Aging, Monthly, IR Analytics and the shared weekly/monthly detail
-dialog open SDP in a new tab. Existing IR Analytics row clicks still open the
-local history dialog. Invalid/blank identifiers remain plain text.
+IR and SR Request IDs in Aging, Monthly, IR Analytics and the shared weekly/monthly
+detail dialog open SDP in a new tab. Both use the existing server OAuth credentials
+and `SDPOnDemand.requests.READ` scope. Existing IR Analytics row clicks still open
+the local history dialog. Invalid/blank identifiers remain plain text.
 
 SDP display IDs and internal IDs differ. The supplied example is:
 
@@ -23,7 +24,7 @@ admin session; its sole output is a redirect to SDP, or a fixed error message.
 1. Register a Zoho OAuth client using the vendor guide below. Use an account
    that can read the required requests in the `itdesk` portal and use the scope
    `SDPOnDemand.requests.READ`.
-2. Copy `.env.example` to `.env.local` **inside `Incident_Management`**, alongside
+2. Copy `.env.example` to `.env.local` in the CORE application folder, alongside
    `package.json`. Set `SDP_CLIENT_ID` and `SDP_CLIENT_SECRET` locally.
    Set `SDP_OAUTH_GRANT_TYPE=client_credentials` for a Self Client that supports
    this flow. The default `refresh_token` flow also requires `SDP_REFRESH_TOKEN`.
@@ -32,7 +33,7 @@ admin session; its sole output is a redirect to SDP, or a fixed error message.
    The provided tenant and example identify the `itdesk` portal. A custom tenant
    URL is supported by the API. Its data center must match the OAuth account.
 4. Restart the application. Open `IR-53184` in a report and verify that it reaches
-   the internal ID shown above. Verify another request as well.
+   the internal ID shown above. Verify an `SR-` request with the same credentials.
 
 The server obtains and refreshes access tokens automatically, shares an in-flight
 refresh between requests, and retries the lookup once after HTTP 401. Successful

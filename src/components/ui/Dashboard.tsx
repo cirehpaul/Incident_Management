@@ -1,15 +1,19 @@
 'use client';
 
+import { appPath } from '@/lib/app-path';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Archive, CalendarClock, CalendarRange, ChartColumnIncreasing,
-  Check, ChevronDown, Circle, ClipboardList, Clock3, House, LogOut, Menu, TrendingUp, UserRound,
+  Archive, CalendarClock, CalendarRange,
+  Check, ChevronDown, Circle, ClipboardList, Clock3, House, LogOut, Menu, Ticket, TrendingUp, UserRound,
 } from 'lucide-react';
 import { isAdmin, type Account } from '@/lib/auth';
+import type { RequestKind, TicketCounts } from '@/types/incident';
+import { APP_FULL_NAME, APP_NAME } from '@/lib/branding';
 import { StoredReportsList } from '@/components/report/StoredReportsList';
 import { UserManagement } from './UserManagement';
 import { AuditLog } from './AuditLog';
-import { IncidentLogo } from './IncidentLogo';
+import { ServiceRequestArchive } from '@/components/sr-analytics/ServiceRequestArchive';
+import { AppLogo } from './AppLogo';
 import { IncidentOverviewCharts, type IncidentStatusCount } from './IncidentOverviewCharts';
 import { AppearanceSwitch } from './AppearanceSwitch';
 import { AppFooter } from './AppFooter';
@@ -30,11 +34,14 @@ const navigation = [
 ] as const;
 
 interface Overview {
-  total: number;
-  closed: number;
+  ticketCounts?: Record<RequestKind, TicketCounts>;
   averageDays: number | null;
   trend: { label: string; value: number }[];
   importedStatuses: IncidentStatusCount[];
+  serviceRequests?: {
+    trend: { label: string; value: number }[];
+    statuses: IncidentStatusCount[];
+  };
 }
 
 interface DashboardProps {
@@ -68,9 +75,9 @@ export function Dashboard({
     <div className="admin-shell" data-theme={theme} data-sidebar-collapsed={sidebarCollapsed}>
       <aside className="admin-sidebar" id="admin-sidebar">
         <div className="admin-brand-row">
-          <button className="admin-brand" type="button" aria-label="Incident Management home" onClick={() => select('dashboard')}>
-            <IncidentLogo />
-            <strong className="admin-brand-title">Incident Management</strong>
+          <button className="admin-brand" type="button" aria-label={`${APP_NAME} home`} onClick={() => select('dashboard')}>
+            <AppLogo />
+            <strong className="core-wordmark core-wordmark--gradient">{APP_NAME}</strong>
           </button>
           <button
             className="admin-nav-toggle admin-nav-toggle-mobile" type="button" aria-expanded={navigationOpen}
@@ -78,7 +85,7 @@ export function Dashboard({
             title={navigationOpen ? 'Close navigation' : 'Open navigation'}
             onClick={() => setNavigationOpen(!navigationOpen)}
           >
-            <Menu size={22} aria-hidden="true" />
+            <Menu size={22} strokeWidth={2.6} aria-hidden="true" />
           </button>
           <button
             className="admin-nav-toggle admin-nav-toggle-desktop"
@@ -92,7 +99,7 @@ export function Dashboard({
               setSidebarCollapsed((collapsed) => !collapsed);
             }}
           >
-            <Menu size={22} aria-hidden="true" />
+            <Menu size={22} strokeWidth={2.6} aria-hidden="true" />
           </button>
         </div>
         <div id="admin-navigation" className="admin-navigation" data-open={navigationOpen}>
@@ -139,7 +146,10 @@ export function Dashboard({
       <div className="admin-content">
         {activeView === 'dashboard' && <HomeOverview />}
         {activeView === 'archive' && (
-          <StoredReportsList onOpenReport={onOpenStoredReport} canDelete={isAdmin(account)} />
+          <>
+            <StoredReportsList onOpenReport={onOpenStoredReport} canDelete={isAdmin(account)} />
+            {isAdmin(account) && <ServiceRequestArchive />}
+          </>
         )}
         {activeView === 'users' && <main className="admin-page"><UserManagement account={account} /></main>}
         {activeView === 'account' && <main className="admin-page"><UserManagement account={account} personalOnly /></main>}
@@ -151,6 +161,12 @@ export function Dashboard({
   );
 }
 
+const ticketMetrics = [
+  ['total', 'Total Tickets', Ticket],
+  ['open', 'Open Tickets', Circle],
+  ['closed', 'Closed Tickets', Check],
+] as const;
+
 function HomeOverview() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -159,7 +175,7 @@ function HomeOverview() {
     const controller = new AbortController();
     async function load() {
       await migrateLegacyReports();
-      const response = await fetch('/api/admin/overview', { signal: controller.signal });
+      const response = await fetch(appPath('/api/admin/overview'), { signal: controller.signal });
       if (!response.ok) throw new Error('Unable to load overview');
       setOverview(await response.json());
     }
@@ -167,32 +183,53 @@ function HomeOverview() {
     return () => controller.abort();
   }, []);
 
-  const importedOpen = overview?.importedStatuses.find(({ label }) => label?.toLowerCase() === 'open')?.count;
-  const metrics = [
-    ['total', 'Total incidents', overview?.total, ChartColumnIncreasing],
-    ['open', 'Open incidents', overview ? importedOpen ?? 0 : null, Circle],
-    ['closed', 'Closed incidents', overview?.closed, Check],
-    ['resolution', 'Avg. resolution time', overview?.averageDays == null ? null : `${overview.averageDays.toFixed(1)} days`, Clock3],
-  ] as const;
+  const irCounts = overview?.ticketCounts?.ir;
+  const srCounts = overview?.ticketCounts?.sr;
+  const resolutionTime = overview?.averageDays == null ? '—' : `${overview.averageDays.toFixed(1)} days`;
 
   return (
     <main className="admin-page admin-home">
       <header className="admin-home-header">
-        <h1><span className="admin-home-greeting">Welcome to</span> SMAC Reporting</h1>
+        <h1>
+          <span className="admin-home-greeting">Welcome to</span>{' '}
+          <span className="core-wordmark core-wordmark--gradient">{APP_NAME}</span>
+        </h1>
+        <p className="admin-home-description">{APP_FULL_NAME}</p>
       </header>
-      {loadError && <p className="admin-error" role="alert">Could not load incident analytics.</p>}
+      {loadError && <p className="admin-error" role="alert">Could not load the ticket overview.</p>}
+      {overview && (!irCounts || !srCounts) && (
+        <p className="admin-error" role="alert">The server did not return the IR and SR counts.</p>
+      )}
       <dl className="admin-metrics">
-        {metrics.map(([kind, label, value, Icon]) => (
-          <div key={kind} data-metric={kind}>
-            <dt>{label}</dt>
-            <dd>
-              <span className="admin-metric-value">{value?.toLocaleString() ?? '\u2014'}</span>
-              <span className="admin-metric-icon" aria-hidden="true"><Icon size={27} /></span>
-            </dd>
-          </div>
-        ))}
+        {ticketMetrics.map(([kind, label, Icon]) => {
+          const ir = irCounts?.[kind];
+          const sr = srCounts?.[kind];
+          const total = ir !== undefined && sr !== undefined ? ir + sr : undefined;
+          return (
+            <div key={kind} data-metric={kind}>
+              <dt>{label}</dt>
+              <dd>
+                <span className="admin-metric-value">{total?.toLocaleString() ?? '—'}</span>
+                <span className="admin-metric-icon" aria-hidden="true"><Icon size={27} /></span>
+              </dd>
+              <dd className="admin-ticket-breakdown">
+                <span><abbr title="Incident Reports">IR</abbr>: <strong>{ir?.toLocaleString() ?? '—'}</strong></span>
+                <span><abbr title="Service Requests">SR</abbr>: <strong>{sr?.toLocaleString() ?? '—'}</strong></span>
+              </dd>
+            </div>
+          );
+        })}
+        <div data-metric="resolution">
+          <dt>Avg. resolution time</dt>
+          <dd>
+            <span className="admin-metric-value">{resolutionTime}</span>
+            <span className="admin-metric-icon" aria-hidden="true"><Clock3 size={27} /></span>
+          </dd>
+        </div>
       </dl>
       <IncidentOverviewCharts trend={overview?.trend} statuses={overview?.importedStatuses} unavailable={loadError} />
+      <IncidentOverviewCharts serviceRequests trend={overview?.serviceRequests?.trend} statuses={overview?.serviceRequests?.statuses}
+        unavailable={loadError || Boolean(overview && !overview.serviceRequests)} />
     </main>
   );
 }

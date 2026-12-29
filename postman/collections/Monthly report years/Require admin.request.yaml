@@ -1,0 +1,11 @@
+$kind: http-request
+order: 1000
+url: '{{baseUrl}}/api/admin/monthly-report-years'
+method: GET
+settings:
+  disableCookies: true
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Anonymous visitors must sign in', () => pm.response.to.have.status(401));

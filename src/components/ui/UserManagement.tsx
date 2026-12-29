@@ -1,11 +1,12 @@
 'use client';
 
+import { appPath } from '@/lib/app-path';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Eye, EyeOff, Loader2, RefreshCw, Search } from 'lucide-react';
-import type { Account } from '@/lib/auth';
+import type { Account, ManagedAccount } from '@/lib/auth';
 import { accountFormErrors, accountPasswordErrors } from '@/lib/users/account-form';
 import { MIN_PASSWORD_LENGTH, PASSWORD_REQUIREMENTS } from '@/lib/users/password-policy';
-import { AccountActionDialog } from './AccountActionDialog';
+import { AccountActionDialog, type AccountAction } from './AccountActionDialog';
 import './user-management.css';
 import './user-management-page.css';
 
@@ -68,7 +69,7 @@ function AdminAccounts({ currentAccount }: { currentAccount: Account }) {
   const passwordInput = useRef<HTMLInputElement>(null);
   const confirmationInput = useRef<HTMLInputElement>(null);
   const submissionLock = useRef(false);
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounts, setAccounts] = useState<ManagedAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -82,14 +83,14 @@ function AdminAccounts({ currentAccount }: { currentAccount: Account }) {
   const [confirmation, setConfirmation] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [creationMessage, setCreationMessage] = useState('');
-  const [selected, setSelected] = useState<{ account: Account; action: 'password' | 'delete' } | null>(null);
+  const [selected, setSelected] = useState<{ account: ManagedAccount; action: AccountAction } | null>(null);
   const [accountMessage, setAccountMessage] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
-    fetch('/api/admin/users', { signal: controller.signal, cache: 'no-store' })
+    fetch(appPath('/api/admin/users'), { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         if (!response.ok) throw new Error('Could not load accounts. Please try again.');
         const result = await response.json();
@@ -114,7 +115,7 @@ function AdminAccounts({ currentAccount }: { currentAccount: Account }) {
     submissionLock.current = true;
     setBusy(true);
     try {
-      const response = await fetch('/api/admin/users', {
+      const response = await fetch(appPath('/api/admin/users'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim(), username: username.trim().toLowerCase(), password }),
       });
@@ -142,16 +143,34 @@ function AdminAccounts({ currentAccount }: { currentAccount: Account }) {
   return (
     <><div className="users-account-layout">
       <section className="users-panel users-directory" aria-labelledby={`${formId}-accounts-heading`}>
-        <header className="users-panel-header"><h2 id={`${formId}-accounts-heading`}>Accounts</h2>{!loading && !loadError && <span className="users-account-total">{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</span>}</header>
+        <header className="users-panel-header">
+          <h2 id={`${formId}-accounts-heading`}>Accounts</h2>
+          <div className="users-directory-tools">
+            {!loading && !loadError && <span className="users-account-total">{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</span>}
+            <button type="button" className="admin-icon-button" aria-label="Refresh accounts" title="Refresh accounts" disabled={loading || busy}
+              onClick={() => setLoadAttempt(value => value + 1)}>
+              <RefreshCw size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
         <label className="users-search"><Search size={18} aria-hidden="true" /><span className="users-sr-only">Search accounts by name or username</span><input type="search" placeholder="Search name or username" value={search} onChange={event => setSearch(event.target.value)} disabled={loading || !!loadError} /></label>
         {loading ? <div className="users-empty" role="status"><Loader2 size={22} className="users-spinner" aria-hidden="true" /><p>Loading accounts…</p></div> : loadError ? <div className="users-empty"><p className="admin-error" role="alert">{loadError}</p><button type="button" className="admin-secondary" onClick={() => setLoadAttempt(value => value + 1)}>Try again</button></div> : <>
           {query && <p className="users-directory-caption" role="status">{filtered.length} of {accounts.length} accounts</p>}
           {filtered.length > 0 && <div className="users-table-scroll" role="region" aria-label="Accounts table" tabIndex={0}><table className="users-table"><thead><tr><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Actions</th></tr></thead><tbody>{filtered.map(item => <tr key={item.id}>
             <td>{item.name}{item.id === currentAccount.id && <span className="users-current"> (you)</span>}</td>
-            <td>{item.username}</td>
+            <td>{item.username}{item.locked && <span className="users-lock-status">Locked</span>}</td>
             <td>{item.role === 'super-admin' ? 'Super admin' : 'Admin'}</td>
             <td>
               <div className="users-table-actions">
+                {item.locked && item.role === 'admin' && (
+                  <button type="button" className="admin-text-button" aria-label={`Unlock account for ${item.name}`}
+                    onClick={() => {
+                      setAccountMessage('');
+                      setSelected({ account: item, action: 'unlock' });
+                    }}>
+                    Unlock account
+                  </button>
+                )}
                 <button
                   type="button"
                   className="admin-text-button"
@@ -211,9 +230,17 @@ function AdminAccounts({ currentAccount }: { currentAccount: Account }) {
           </form>
       </section>
 
-    </div>{selected && <AccountActionDialog account={selected.account} action={selected.action} onClose={() => setSelected(null)} onUpdated={deleted => {
-      if (deleted) setAccounts(previous => previous.filter(item => item.id !== selected.account.id));
-      setAccountMessage(deleted ? `Account for ${selected.account.name} deleted.` : `Password updated for ${selected.account.name}.`);
+    </div>{selected && <AccountActionDialog account={selected.account} action={selected.action} onClose={() => setSelected(null)} onUpdated={() => {
+      const { account, action } = selected;
+      const messages = {
+        delete: `Account for ${account.name} deleted.`,
+        password: `Password updated for ${account.name}.`,
+        unlock: `Account for ${account.name} unlocked.`,
+      };
+      setAccounts(previous => action === 'delete'
+        ? previous.filter(item => item.id !== account.id)
+        : previous.map(item => item.id === account.id ? { ...item, locked: false } : item));
+      setAccountMessage(messages[action]);
     }} />}</>
   );
 }
@@ -233,7 +260,7 @@ function PasswordForm() {
     if (errors.password || errors.confirmation) { setError(errors.password || errors.confirmation || 'Check your new password.'); return; }
     setBusy(true);
     try {
-      const response = await fetch('/api/auth/session', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: fields.get('currentPassword'), password: fields.get('password') }) });
+      const response = await fetch(appPath('/api/auth/session'), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: fields.get('currentPassword'), password: fields.get('password') }) });
       if (!response.ok) { const result = await response.json().catch(() => null); throw new Error(result?.error || 'Could not update the password.'); }
       form.reset(); setSaved(true);
     } catch (issue) { setError(issue instanceof Error ? issue.message : 'Could not update the password.'); }

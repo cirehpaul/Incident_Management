@@ -8,11 +8,12 @@ interface FileUploadProps {
   onFileSelected: (file: File) => Promise<void>;
   isProcessing: boolean;
   disabledReason?: string;
+  fileLabel?: string;
 }
 
 const formats = ['XLSX', 'XLS', 'CSV'];
 
-export function FileUpload({ onFileSelected, isProcessing, disabledReason }: FileUploadProps) {
+export function FileUpload({ onFileSelected, isProcessing, disabledReason, fileLabel = 'IR and SR data file' }: FileUploadProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [pendingFile, setPendingFile] = useState<string>();
   const [failure, setFailure] = useState<{ fileName?: string; issue: Error }>();
@@ -74,7 +75,7 @@ export function FileUpload({ onFileSelected, isProcessing, disabledReason }: Fil
           }} />
         <span className="report-file-icon" aria-hidden="true"><FileSpreadsheet size={22} /></span>
         <div className="report-file-copy">
-          <strong>{pendingFile ?? 'Incident data file'}</strong>
+          <strong>{pendingFile ?? fileLabel}</strong>
           <p id={helpId}>{disabledReason || 'XLSX, XLS, or CSV'}</p>
           {(isProcessing || pendingFile) && <p role="status">Validating file...</p>}
         </div>

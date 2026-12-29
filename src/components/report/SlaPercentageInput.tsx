@@ -32,7 +32,7 @@ export function SlaPercentageInput({ value, label, total, onValueChange }: SlaPe
       type="text"
       inputMode="decimal"
       className={total ? 'sla-input sla-input-total' : 'sla-input'}
-      placeholder="N/A"
+      placeholder="-"
       aria-label={label}
       value={displayedValue}
       onChange={handleChange}

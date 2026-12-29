@@ -6,16 +6,14 @@ import {
   getStoredAssignments,
   saveAssignment,
   saveAssignmentsBulk,
-  isTeamAllowedForDepartment,
-  getAllowedTeamsForDepartment,
   StoredIncidentAssignment,
 } from '@/lib/server/storage';
 
 export async function GET() {
-  const denied = requireAdmin();
+  const denied = await requireAdmin();
   if (denied) return denied;
   try {
-    const assignments = getStoredAssignments();
+    const assignments = await getStoredAssignments();
     return NextResponse.json({
       success: true,
       assignments,
@@ -25,7 +23,7 @@ export async function GET() {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve assignments',
+        error: 'Failed to retrieve assignments',
       },
       { status: 500 }
     );
@@ -33,26 +31,23 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const denied = requireAdmin(request);
+  const denied = await requireAdmin(request);
   if (denied) return denied;
   try {
     const body = await request.json();
 
     if (Array.isArray(body)) {
-      const validationErrors: { requestId: string; error: string }[] = [];
       const validItems: StoredIncidentAssignment[] = [];
 
       for (const item of body) {
-        if (!item.requestId) {
-          validationErrors.push({ requestId: 'unknown', error: 'Missing requestId' });
-          continue;
-        }
+        const requestId = String(item?.requestId ?? '').trim();
+        if (!requestId || requestId.length > 300) continue;
 
         const dept = item.department || 'Not Assigned';
         const team = item.responsibleOrDependency;
 
         validItems.push({
-          requestId: String(item.requestId).trim(),
+          requestId,
           department: String(dept).trim(),
           responsibleOrDependency: String(team || '').trim(),
           recentUpdate: item.recentUpdate !== undefined ? String(item.recentUpdate).trim() : undefined,
@@ -61,8 +56,8 @@ export async function POST(request: Request) {
         });
       }
 
-      const saved = saveAssignmentsBulk(validItems);
-      if (saved.length) recordAudit(getAdminSession(), 'incident.updated', { type: 'incident', count: saved.length });
+      const saved = await saveAssignmentsBulk(validItems);
+      if (saved.length) await recordAudit(await getAdminSession(), 'incident.updated', { type: 'incident', count: saved.length });
       return NextResponse.json({
         success: true,
         savedCount: saved.length,
@@ -70,26 +65,26 @@ export async function POST(request: Request) {
       });
     }
 
-    const { requestId, department, responsibleOrDependency, recentUpdate, updatedBy } = body;
-
-    if (!requestId) {
+    const { department, responsibleOrDependency, recentUpdate, updatedBy } = body ?? {};
+    const requestId = String(body?.requestId ?? '').trim();
+    if (!requestId || requestId.length > 300) {
       return NextResponse.json(
-        { success: false, error: 'Request ID is required' },
+        { success: false, error: 'Request ID must contain 1 to 300 characters.' },
         { status: 400 }
       );
     }
 
     const dept = department || 'Not Assigned';
 
-    const saved = saveAssignment({
-      requestId: String(requestId).trim(),
+    const saved = await saveAssignment({
+      requestId,
       department: String(dept).trim(),
       responsibleOrDependency: String(responsibleOrDependency || '').trim(),
       recentUpdate: recentUpdate !== undefined ? String(recentUpdate).trim() : undefined,
       updatedAt: new Date().toISOString(),
       updatedBy: String(updatedBy || 'User').trim(),
     });
-    recordAudit(getAdminSession(), 'incident.updated', { type: 'incident', id: saved.requestId });
+    await recordAudit(await getAdminSession(), 'incident.updated', { type: 'incident', id: saved.requestId });
 
     return NextResponse.json({
       success: true,
@@ -100,7 +95,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to save incident assignment',
+        error: 'Failed to save incident assignment',
       },
       { status: 500 }
     );

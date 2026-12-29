@@ -1,6 +1,7 @@
-import { ArrowDownRight, ArrowUpRight, Minus, ShieldCheck, Zap } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Check, Minus, Zap } from 'lucide-react';
 import type { Ref } from 'react';
 import type { WeeklyReportData, TeamSLAResult } from '@/types/sla';
+import { RESOLUTION_RESPONSE, SLAPassRate } from './SLATableLabels';
 
 type Drilldown = (title: string, incidentIds: string[]) => void;
 
@@ -33,8 +34,7 @@ function SLACard({ title, result, previous, resolution = false, onCellClick, car
   const difference = rate != null && previous != null ? Number((rate - previous).toFixed(2)) : null;
   const trend = difference == null || difference === 0 ? 'neutral' : difference > 0 ? 'up' : 'down';
   const TrendIcon = trend === 'up' ? ArrowUpRight : trend === 'down' ? ArrowDownRight : Minus;
-  const Icon = resolution ? ShieldCheck : Zap;
-  const metric = resolution ? 'RT' : 'FR';
+  const Icon = resolution ? Check : Zap;
 
   return (
     <article ref={cardRef} className="weekly-sla-summary-card" aria-label={`${title} weekly summary`}>
@@ -51,11 +51,11 @@ function SLACard({ title, result, previous, resolution = false, onCellClick, car
         </span>
       </div>
       <div className="weekly-sla-summary-body">
-        <div><div className="weekly-sla-summary-rate">{rate != null ? `${rate.toFixed(2)}%` : 'N/A'}</div><p>Pass rate this week</p></div>
+        <div><div className="weekly-sla-summary-rate"><SLAPassRate rate={rate} emptyLabel="-" /></div><p>Pass rate this week</p></div>
         <dl className="weekly-sla-summary-counts">
-          <div><dt>Total</dt><dd><WeeklySLACount count={result.total} title={`${metric} Total`} ids={result.incidentIds} onOpen={onCellClick} /></dd></div>
-          <div className="is-passed"><dt>Passed</dt><dd><WeeklySLACount count={result.passed} title={`${metric} Passed`} ids={result.passedIncidentIds} onOpen={onCellClick} /></dd></div>
-          <div className="is-failed"><dt>Failed</dt><dd><WeeklySLACount count={result.failed} title={`${metric} Failed`} ids={result.failedIncidentIds} onOpen={onCellClick} failed /></dd></div>
+          <div><dt>Total</dt><dd><WeeklySLACount count={result.total} title={title} ids={result.incidentIds} onOpen={onCellClick} /></dd></div>
+          <div className="is-passed"><dt>Passed</dt><dd><WeeklySLACount count={result.passed} title={`${title} Passed`} ids={result.passedIncidentIds} onOpen={onCellClick} /></dd></div>
+          <div className="is-failed"><dt>Failed</dt><dd><WeeklySLACount count={result.failed} title={`${title} Failed`} ids={result.failedIncidentIds} onOpen={onCellClick} failed /></dd></div>
         </dl>
       </div>
     </article>
@@ -71,7 +71,7 @@ export function WeeklySLASummary({ data, responseRef, resolutionRef, onCellClick
   return (
     <section className="weekly-sla-summary" aria-label="Weekly SLA summary">
       <SLACard cardRef={responseRef} title="First Response" result={data.currentWeek.firstResponseTotal} previous={data.previousWeek.firstResponseTotal} onCellClick={onCellClick} />
-      <SLACard cardRef={resolutionRef} title="Resolution Time" result={data.currentWeek.resolutionTimeTotal} previous={data.previousWeek.resolutionTimeTotal} onCellClick={onCellClick} resolution />
+      <SLACard cardRef={resolutionRef} title={RESOLUTION_RESPONSE} result={data.currentWeek.resolutionTimeTotal} previous={data.previousWeek.resolutionTimeTotal} onCellClick={onCellClick} resolution />
     </section>
   );
 }

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const XLSX = require('xlsx');
 const { parseFile } = require('../src/lib/excel/parser.ts');
+const { readIncidentUpload } = require('../src/lib/excel/incident-upload.ts');
 const { autoDetectMapping, mapAllRows } = require('../src/lib/excel/mapper.ts');
 const { DEFAULT_COLUMN_MAPPING } = require('../src/types/incident.ts');
 const aging = require('../src/lib/aging/calculator.ts');
@@ -31,6 +32,30 @@ const rows = [
 const asOf = new Date(2026, 10, 9, 12);
 
 async function verify() {
+  const template = fs.readFileSync(path.join(__dirname, '../public/report-upload-template.csv'), 'utf8').trimEnd();
+  const uploadRows = [
+    'Warehouse Requisition Form,301,Warehouse requester,,Operations,,Stock,Stock,High,Need supplies,Open,2026-11-09 10:00,2026-11-09 09:50,2026-11-09 10:05,FALSE,2026-11-09 10:15,FALSE,',
+    'Service Request,302,Warehouse requester,ECS SDS,Logistics,warehouse requisition form,,,High,Need supplies,Closed,2026-11-09 10:00,2026-11-09 09:50,2026-11-09 10:05,FALSE,2026-11-09 10:15,FALSE,2026-11-09 11:00',
+    'Incident Request,IR-303,Incident requester,ECS SDS,Field Servicing,Warehouse Requisition Form,,,High,Warehouse issue,Open,2026-11-09 10:00,2026-11-09 09:50,2026-11-09 10:05,FALSE,2026-11-09 10:15,FALSE,',
+  ];
+  const file = new TextEncoder().encode([template, ...uploadRows].join('\r\n'));
+  const upload = await readIncidentUpload({ arrayBuffer: async () => file.buffer });
+  assert.deepEqual(upload.columns, [
+    'Template', 'RequestID', 'Created By', 'Technician', 'Affected Client/Department', 'Category', 'Sub Category', 'Item', 'Priority', 'Description',
+    'Request Status', 'Created Time', 'Date/Time Occurred:', 'Assigned Time', 'First Response Overdue Status',
+    'Responded Date', 'Overdue Status', 'Completed Time',
+  ]);
+  assert.equal(upload.mapping.department, 'Affected Client/Department');
+  assert.deepEqual(upload.incidents.map(ticket => ticket.department), ['Operations', 'Logistics', 'Field Servicing']);
+  assert.ok(!upload.validationSummary.warnings.some(({ messages }) => messages.includes('Missing Technician')));
+  const routedUpload = applyRouting(upload.incidents).routedIncidents;
+  assert.deepEqual(routedUpload.map(ticket => ticket.assignedTeam), ['ECS HRAD ADMIN', 'ECS HRAD ADMIN', 'ECS SDS']);
+  assert.equal(routedUpload[1].rawData.Technician, 'ECS SDS');
+  const weekly = sla.calculateSLAReport(routedUpload, undefined, asOf);
+  assert.deepEqual(weekly.firstResponse.find(row => row.teamName === 'ECS HRAD ADMIN').incidentIds, ['301', '302']);
+  const agingUpload = calculateAgingReport(routedUpload, 'Template check', { teamTotals: {}, grandTotal: null }, asOf);
+  assert.deepEqual(agingUpload.agingRows.find(row => row.teamName === 'ECS HRAD ADMIN').incidentIds, ['301']);
+
   // Real XLSX import -> detected column mapping -> calculator, with independently counted results.
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), 'Raw Data');

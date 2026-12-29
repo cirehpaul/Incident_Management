@@ -1,5 +1,6 @@
 ﻿import type { Incident } from '@/types/incident';
 import type { RoutingRule, RoutingConfig, RoutingResult, RoutingSummary } from '@/types/routing';
+import { getAutomaticServiceRequestTechnician } from '@/lib/report/request-kind';
 
 export const REPORT_TEAMS = [
   'ECS HR',
@@ -207,27 +208,26 @@ export function resolveAssignedTeam(
   incident: Incident,
   config: RoutingConfig
 ): RoutingResult {
-  const sortedRules = [...config.rules].sort((a, b) => a.priority - b.priority);
+  const serviceRequestTechnician = getAutomaticServiceRequestTechnician(incident);
+  const rule = serviceRequestTechnician
+    ? { id: 'warehouse-requisition-form-to-hrad-admin', name: 'Warehouse Requisition Form → ECS HRAD ADMIN', assignedTeam: serviceRequestTechnician }
+    : [...config.rules].sort((a, b) => a.priority - b.priority).find(candidate => matchesRule(incident, candidate));
   const defaultMappedTeam = config.defaultTeamMapping[incident.sourceTeam] || incident.sourceTeam;
 
-  for (const rule of sortedRules) {
-    if (matchesRule(incident, rule)) {
-      const wasReassigned =
-        rule.assignedTeam !== incident.sourceTeam && rule.assignedTeam !== defaultMappedTeam;
-      return {
-        requestId: incident.requestId,
-        sourceTeam: incident.sourceTeam,
-        category: incident.category,
-        subCategory: incident.subCategory,
-        item: incident.item,
-        autoAssignedGroup: rule.assignedTeam,
-        originalAssignment: incident.sourceTeam,
-        finalAssignedTeam: rule.assignedTeam,
-        routingReason: rule.name,
-        wasReassigned,
-        matchedRuleId: rule.id,
-      };
-    }
+  if (rule) {
+    return {
+      requestId: incident.requestId,
+      sourceTeam: incident.sourceTeam,
+      category: incident.category,
+      subCategory: incident.subCategory,
+      item: incident.item,
+      autoAssignedGroup: rule.assignedTeam,
+      originalAssignment: incident.sourceTeam,
+      finalAssignedTeam: rule.assignedTeam,
+      routingReason: rule.name,
+      wasReassigned: rule.assignedTeam !== incident.sourceTeam && rule.assignedTeam !== defaultMappedTeam,
+      matchedRuleId: rule.id,
+    };
   }
 
   const mappedTeam = config.defaultTeamMapping[incident.sourceTeam];
@@ -292,7 +292,13 @@ export function applyRouting(
   let unchanged = 0;
 
   for (const incident of incidents) {
-    const result = resolveAssignedTeam(incident, config);
+    const automaticResult = resolveAssignedTeam(incident, config);
+    const result = incident.reportTechnician ? {
+      ...automaticResult,
+      finalAssignedTeam: incident.reportTechnician,
+      routingReason: incident.routingReason,
+      wasReassigned: incident.wasReassigned,
+    } : automaticResult;
     results.push(result);
 
     const routedIncident: Incident = {

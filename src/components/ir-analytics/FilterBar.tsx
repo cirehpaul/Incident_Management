@@ -2,7 +2,7 @@
 
 
 import React from 'react';
-import type { IRDashboardFilters, DateFilterField } from '@/types/ir-analytics';
+import { AGING_CATEGORY_LABELS, type IRDashboardFilters, type DateFilterField } from '@/types/ir-analytics';
 
 interface FilterBarProps {
   filters: IRDashboardFilters;
@@ -177,12 +177,7 @@ export function IRFilterBar({
         <FilterField label="Aging Category">
           <select value={filters.agingCategory} onChange={(e) => update('agingCategory', e.target.value)} style={selectStyle}>
             <option value="">All Aging Categories</option>
-            <option value="0-2d">0–2 days</option>
-            <option value="3-6d">3–6 days</option>
-            <option value="7-13d">7–13 days</option>
-            <option value="14-29d">14–29 days</option>
-            <option value="30+d">30+ days</option>
-            <option value="resolved">Resolved</option>
+            {Object.entries(AGING_CATEGORY_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </FilterField>
       </div>
@@ -207,7 +202,7 @@ export function IRFilterBar({
             style={{ cursor: 'pointer', accentColor: '#2563eb' }}
           />
           <label htmlFor="includeResolved" style={{ ...labelStyle, marginBottom: 0, cursor: 'pointer', color: 'var(--ui-secondary, #94a3b8)' }}>
-            Include Resolved in Aging / Inactivity Views
+            Include completed in aging chart
           </label>
         </div>
       </div>
@@ -216,13 +211,14 @@ export function IRFilterBar({
           {filters.search && <FilterChip label={`Search: "${filters.search}"`} onRemove={() => update('search', '')} />}
           {filters.technician && <FilterChip label={`Tech: ${filters.technician}`} onRemove={() => update('technician', '')} />}
           {filters.status && <FilterChip label={`Status: ${filters.status}`} onRemove={() => update('status', '')} />}
+          {filters.workload && <FilterChip label={filters.workload === 'active' ? 'Active workload' : 'Completed workload'} onRemove={() => update('workload', '')} />}
           {filters.incidentType && <FilterChip label={`Type: ${filters.incidentType}`} onRemove={() => update('incidentType', '')} />}
           {filters.department && <FilterChip label={`Dept: ${filters.department}`} onRemove={() => update('department', '')} />}
           {filters.agingCategory && <FilterChip label={`Aging: ${filters.agingCategory}`} onRemove={() => update('agingCategory', '')} />}
           {(filters.dateFrom || filters.dateTo) && (
             <FilterChip
               label={`${filters.dateField}: ${filters.dateFrom || '?'} → ${filters.dateTo || '?'}`}
-              onRemove={() => { update('dateFrom', ''); update('dateTo', ''); }}
+              onRemove={() => onChange({ ...filters, dateFrom: '', dateTo: '' })}
             />
           )}
         </div>

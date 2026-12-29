@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { appPath } from '@/lib/app-path';
 import React, { useReducer, useCallback, useState, useEffect } from 'react';
 import { AdminLogin } from '@/components/ui/AdminLogin';
 import { AppFooter } from '@/components/ui/AppFooter';
@@ -36,14 +37,18 @@ import type { StoredReport } from '@/lib/storage/report-storage';
 export default function HomePage() {
   const [state, dispatch] = useReducer(appReducer, initialState);
   const [currentAccount, setCurrentAccount] = useState<Account | null>(null);
+  const [sessionError, setSessionError] = useState('');
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     try { localStorage.removeItem('smac_active_session'); } catch { }
-    fetch('/api/auth/session', { cache: 'no-store' })
-      .then((response) => response.ok ? response.json() : null)
-      .then((result) => setCurrentAccount(result?.account || null))
-      .catch(() => setCurrentAccount(null))
+    fetch(appPath('/api/auth/session'), { cache: 'no-store' })
+      .then(async response => {
+        const result = await response.json();
+        if (response.ok) setCurrentAccount(result?.account ?? null);
+        else setSessionError(result?.error || 'Could not check your session.');
+      })
+      .catch(() => setSessionError('Could not check your session.'))
       .finally(() => setMounted(true));
   }, []);
 
@@ -141,12 +146,12 @@ export default function HomePage() {
     dispatch({ type: 'SET_STEP', step: 'report' });
   }, [state.routedIncidents, state.previousWeekSLA, state.reportPeriod, state.reportData]);
 
-  const handleWeeklyTicketEdit = (action: ReportTicketAction, requestId: string) => {
+  const handleWeeklyTicketEdit = (action: ReportTicketAction, requestId: string, technician?: string) => {
     if (!state.reportData) return;
     const failedIds = new Set(state.reportData.currentWeek.firstResponseTotal.failedIncidentIds);
     const edit = createReportTicketEdit(state.routedIncidents, requestId, action, currentAccount,
-      (ticket) => failedIds.has(ticket.requestId));
-    const routedIncidents = applyReportTicketEdit(state.routedIncidents, edit);
+      (ticket) => failedIds.has(ticket.requestId), technician);
+    const routedIncidents = applyReportTicketEdit(state.routedIncidents, edit, state.routingConfig);
     dispatch({ type: 'SET_REPORT_TICKETS', edit, routedIncidents, data: refreshWeeklyTicketTotals(state.reportData, routedIncidents) });
   };
 
@@ -165,7 +170,7 @@ export default function HomePage() {
 
   const handleLogout = useCallback(async () => {
     try {
-      const response = await fetch('/api/auth/session', { method: 'DELETE' });
+      const response = await fetch(appPath('/api/auth/session'), { method: 'DELETE' });
       if (!response.ok) throw new Error('Sign-out failed');
       setCurrentAccount(null);
       setActiveView('dashboard');
@@ -196,7 +201,7 @@ export default function HomePage() {
   if (!mounted || !currentAccount) {
     return (
       <div className="admin-login-page">
-        {mounted ? <AdminLogin onLogin={handleLogin} /> : <main className="admin-login" role="status">Checking session...</main>}
+        {mounted ? <AdminLogin onLogin={handleLogin} initialError={sessionError} /> : <main className="admin-login" role="status">Checking session...</main>}
         <AppFooter />
       </div>
     );
@@ -278,7 +283,7 @@ export default function HomePage() {
       )}
       <div className={showingWeeklyReport ? 'app-content report-results-content' : 'app-content'}>
         {state.currentStep === 'upload' && (
-          <ReportSetup onFileSelected={handleFileSelected} isProcessing={state.isProcessing}>
+          <ReportSetup onFileSelected={handleFileSelected} isProcessing={state.isProcessing} showUploadTemplate>
             <ReportPeriodField value={state.reportPeriod}
               onChange={period => dispatch({ type: 'SET_REPORT_PERIOD', period })} />
           </ReportSetup>
@@ -308,6 +313,7 @@ export default function HomePage() {
         )}
         {state.currentStep === 'report' && state.reportData && (
           <SLAReportTable
+            key={String(state.reportData.generatedAt)}
             data={state.reportData}
             headingLevel={showWeeklyWorkflow ? 2 : 1}
             onCellClick={handleCellClick}
@@ -316,14 +322,14 @@ export default function HomePage() {
             archiveSavedAt={weeklyArchive?.savedAt}
             onSaveReport={report => setWeeklyArchive({ id: report.id, savedAt: report.savedAt })}
             onEditTicket={isAdmin(currentAccount) ? handleWeeklyTicketEdit : undefined}
-            exportAction={
+            exportAction={(reportData, incidents, kind) => (
               <ReportExportButton
                 account={currentAccount}
-                incidents={state.routedIncidents}
-                reportData={state.reportData}
-                baseFilename="SMAC_Incident_Report"
+                incidents={incidents}
+                reportData={reportData}
+                baseFilename={`SMAC_Weekly_${kind.toUpperCase()}_Report`}
               />
-            }
+            )}
           />
         )}
       </div>

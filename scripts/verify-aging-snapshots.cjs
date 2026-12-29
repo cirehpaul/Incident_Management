@@ -7,6 +7,7 @@ require('./register-typescript.cjs');
 // Exercise real save/load handlers and JSON persistence in an isolated directory.
 const priorDataDir = process.env.SMAC_DATA_DIR;
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smac-aging-snapshots-'));
+process.env.CORE_STORAGE = 'file';
 process.env.SMAC_DATA_DIR = testDir;
 const { NextResponse } = require('next/server');
 const auth = require('../src/lib/server/auth.ts');
@@ -16,11 +17,15 @@ auth.getAdminSession = () => ({ id: 'test', name: 'Test Admin', role: 'admin', u
 const archive = require('../src/app/api/reports/archive/route.ts');
 const published = require('../src/app/api/reports/aging/route.ts');
 const storage = require('../src/lib/server/storage.ts');
-const { createAgingReport } = require('../src/lib/aging/report.ts');
+const { createAgingReport, refreshAgingTicketTotals } = require('../src/lib/aging/report.ts');
 const { saveAgingSnapshot } = require('../src/lib/aging/snapshot.ts');
-const { getStoredReports } = require('../src/lib/storage/report-storage.ts');
+const { extractAgingFromStored, getStoredReports } = require('../src/lib/storage/report-storage.ts');
+const { agingRequestView } = require('../src/lib/report/request-view.ts');
+const { splitRequests } = require('../src/lib/report/request-kind.ts');
+const { createReportTicketEdit, applyReportTicketEdit } = require('../src/lib/report/ticket-edits.ts');
 const { agingReducer, agingInitialState } = require('../src/lib/aging-store.ts');
 const { AgingReportTable } = require('../src/components/aging/AgingReportTable.tsx');
+const { ReportResultHeader } = require('../src/components/report/ReportResultHeader.tsx');
 const { exportToXLSX } = require('../src/lib/report/export.ts');
 const XLSX = require('xlsx');
 const React = require('react');
@@ -35,7 +40,7 @@ global.fetch = async (url, options = {}) => {
   if ((route === archive && failArchive) || (route === published && failPublication)) return new Response(null, { status: 503 });
   return options.method === 'POST'
     ? route.POST(new Request(`http://localhost${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: options.body }))
-    : route.GET();
+    : await route.GET();
 };
 const incidents = ['SHARED-IR', 'SECOND-IR'].map(requestId => ({
   requestId, sourceTeam: 'ECS SDS', assignedTeam: 'ECS SDS', category: 'Software',
@@ -49,14 +54,17 @@ const archiveById = async id => (await getStoredReports()).find(item => item.id 
 const publishedById = async id => (await (await published.GET()).json()).reports.find(item => item.id === id).reportData;
 
 // Small hook harness invokes the real UI edit/save handlers; network calls still use real route handlers.
-function editor(initialData) {
+function editor(initialData, isPublicView = false, viewProps = {}) {
   const originals = Object.fromEntries(['useState', 'useRef', 'useMemo', 'useEffect', 'useCallback', 'useId'].map(key => [key, React[key]]));
   const slots = [];
   let index = 0;
   let data = initialData;
   React.useState = initial => {
     const key = index++;
-    if (!(key in slots)) slots[key] = typeof initial === 'function' ? 'remarks' : initial;
+    if (!(key in slots)) {
+      const value = typeof initial === 'function' ? initial() : initial;
+      slots[key] = value === 'aging' ? 'remarks' : value;
+    }
     return [slots[key], value => { slots[key] = typeof value === 'function' ? value(slots[key]) : value; }];
   };
   React.useRef = initial => { const key = index++; return slots[key] ??= { current: initial }; };
@@ -68,24 +76,27 @@ function editor(initialData) {
     ? node.flatMap(walk) : [node, ...walk(node.props?.children)];
   const render = () => {
     index = 0;
-    return walk(AgingReportTable({ data, accountName: 'Test Admin', onUpdateRemarksRow(requestId, recentUpdate, responsibleOrDependency, department, lastUpdated, updatedBy, isUnsaved) {
+    return walk(AgingReportTable({ ...viewProps, data, isPublicView, accountName: 'Test Admin', onUpdateRemarksRow(requestId, recentUpdate, responsibleOrDependency, department, lastUpdated, updatedBy, isUnsaved) {
       data = agingReducer({ ...agingInitialState, reportData: data }, { type: 'UPDATE_REMARKS_ROW', requestId, recentUpdate, responsibleOrDependency, department, lastUpdated, updatedBy, isUnsaved }).reportData;
     } }));
   };
   const text = node => typeof node === 'string' ? node : Array.isArray(node) ? node.map(text).join('') : node?.props ? text(node.props.children) : '';
+  const rowNodes = id => walk(render().find(node => node.type === 'tr' && walk(node).some(item => item.props?.requestId === id)));
   return {
+    activeTab() { return render().find(node => node.props?.['data-active-tab']).props['data-active-tab']; },
     change(id, value) { render().find(node => node.type === 'textarea' && node.props['aria-label'] === `Recent update for ${id}`).props.onChange({ target: { value } }); },
     async saveRow(id) {
       const tr = render().find(node => node.type === 'tr' && walk(node).some(item => item.type === 'textarea' && item.props['aria-label'] === `Recent update for ${id}`));
       await walk(tr).find(node => node.type === 'button' && text(node).includes('💾 Save')).props.onClick();
     },
     async saveAll() {
-      const header = render().find(node => node.props?.title === 'Aging Incident Report' && node.props?.actions);
+      const header = render().find(node => node.type === ReportResultHeader);
       const button = walk(header?.props.actions).find(node => node.type === 'button' && text(node).includes('Save Unsaved'));
       assert.ok(button, 'The report header should offer to save pending remarks');
       await button.props.onClick();
     },
     currentValue(id) { return render().find(node => node.type === 'textarea' && node.props['aria-label'] === `Recent update for ${id}`).props.value; },
+    currentTeam(id) { return text(rowNodes(id).find(node => node.props?.['data-label'] === 'Responsible Team')); },
     close() { Object.assign(React, originals); },
   };
 }
@@ -147,7 +158,7 @@ async function verify() {
   const legacy = JSON.parse(JSON.stringify(savedA)); delete legacy.reportId;
   await require('../src/lib/storage/report-storage.ts').saveReport({ id: 'legacy-existing-id', type: 'aging', title: 'Legacy', period: 'Legacy', reportData: legacy });
   assert.equal((await archiveById('legacy-existing-id')).reportId, 'legacy-existing-id');
-  storage.saveServerStoredAgingReport({ id: 'legacy-existing-id', reportData: legacy });
+  await storage.saveServerStoredAgingReport({ id: 'legacy-existing-id', reportData: legacy });
   assert.equal((await publishedById('legacy-existing-id')).reportId, 'legacy-existing-id');
 
   let workbook;
@@ -159,6 +170,90 @@ async function verify() {
   const publicHTML = renderToStaticMarkup(React.createElement(AgingReportTable, { data: savedA, isPublicView: true }));
   assert.doesNotMatch(publicHTML, /POISON GLOBAL NOTE/);
 
+  const operationalIncident = {
+    ...incidents[0], requestId: 'IR-57858', sourceTeam: 'ECS PSD', assignedTeam: 'ECS PSD',
+    category: 'Operational Issues', subCategory: 'POS Services Operations Issues',
+  };
+  const operational = await createAgingReport([operationalIncident], 'Operational Issues', undefined, asOf);
+  const operationalRow = data => row(data, operationalIncident.requestId);
+  assert.equal(operationalRow(operational).responsibleOrDependency, 'ECS HR');
+
+  // Seed a report saved before the automatic assignment was introduced.
+  operationalRow(operational).responsibleOrDependency = 'PSD';
+  operationalRow(operational).recentUpdate = '12/02 - Closed';
+  await require('../src/lib/storage/report-storage.ts').saveReport({ id: operational.reportId, type: 'aging', title: 'Operational Issues', period: operational.reportPeriod, reportData: operational });
+  const carried = await createAgingReport([operationalIncident], 'Next Operational Report', undefined, asOf);
+  assert.equal(operationalRow(carried).responsibleOrDependency, 'ECS HR');
+  assert.equal(operationalRow(carried).recentUpdate, '12/02 - Closed');
+
+  const reopened = await archiveById(operational.reportId);
+  ui = editor(reopened, true);
+  try { assert.equal(ui.currentTeam(operationalIncident.requestId), 'ECS HR'); } finally { ui.close(); }
+  XLSX.writeFile = value => { workbook = value; };
+  try { exportToXLSX([operationalIncident], reopened); } finally { XLSX.writeFile = writeFile; }
+  const exported = XLSX.utils.sheet_to_json(workbook.Sheets['Remarks Table'], { header: 1 });
+  assert.equal(exported.find(values => values[0] === operationalIncident.requestId).at(-1), 'ECS HR');
+
+  ui = editor(reopened);
+  try {
+    assert.equal(ui.currentTeam(operationalIncident.requestId), 'ECS HR');
+    assert.equal(ui.currentValue(operationalIncident.requestId), '12/02 - Closed');
+    ui.change(operationalIncident.requestId, '12/02 - Closed\nClosure confirmed');
+    await ui.saveRow(operationalIncident.requestId);
+  } finally { ui.close(); }
+  const savedOperationalRow = operationalRow(await archiveById(operational.reportId));
+  assert.equal(savedOperationalRow.responsibleOrDependency, 'ECS HR');
+  assert.equal(savedOperationalRow.recentUpdate, '12/02 - Closed\nClosure confirmed');
+
+  const mixed = await createAgingReport(incidents, 'IR and SR Aging', undefined, asOf);
+  row(mixed).recentUpdate = 'Keep this note across conversions';
+  const account = auth.getAdminSession();
+  const edit = createReportTicketEdit(incidents, 'SHARED-IR', 'convert-to-sr', account, () => false);
+  const converted = applyReportTicketEdit(incidents, edit);
+  const updated = refreshAgingTicketTotals(mixed, converted, edit);
+  const { ir, sr } = splitRequests(converted);
+  const irView = agingRequestView(updated, 'ir', ir, converted);
+  const srView = agingRequestView(updated, 'sr', sr, converted);
+  assert.deepEqual([irView.agingGrandTotal, srView.agingGrandTotal, updated.agingGrandTotal], [1, 1, 2]);
+  assert.deepEqual(irView.remarksTable.rows.map(item => item.requestId), ['SECOND-IR']);
+  assert.equal(note(srView), 'Keep this note across conversions');
+  assert.equal(srView.reportPeriod, irView.reportPeriod);
+  const reverse = createReportTicketEdit(converted, 'SHARED-IR', 'convert-to-ir', account, () => false);
+  assert.equal(splitRequests(applyReportTicketEdit(converted, reverse)).sr.length, 0);
+  await saveAgingSnapshot(updated, updated.remarksTable, account.name, converted, true);
+  const mixedArchive = (await getStoredReports()).find(report => report.id === updated.reportId);
+  assert.deepEqual(mixedArchive.routedIncidents.map(item => item.requestId), ['SHARED-IR', 'SECOND-IR']);
+  assert.equal(mixedArchive.routedIncidents[0].requestKind, 'sr');
+  const comparison = extractAgingFromStored(mixedArchive);
+  assert.deepEqual([comparison.grandTotal, comparison.serviceRequests.grandTotal], [1, 1]);
+  const mixedPublication = (await (await published.GET()).json()).reports.find(report => report.id === updated.reportId);
+  const srHTML = renderToStaticMarkup(React.createElement(AgingReportTable, {
+    data: mixedPublication.reportData, routedIncidents: mixedPublication.routedIncidents, isPublicView: true,
+    requestKind: 'sr', onSwitchRequestKind() {},
+  }));
+  assert.match(srHTML, /Aging SR SLA Report.*Switch to IR/s);
+  assert.doesNotMatch(srHTML, /Transfer to IR|Archive report/i);
+  const renderAgingView = (requestKind, isPublicView) => renderToStaticMarkup(React.createElement(AgingReportTable, {
+    data: mixedPublication.reportData, routedIncidents: mixedPublication.routedIncidents, isPublicView,
+    requestKind, onSwitchRequestKind() {},
+  }));
+  for (const isPublicView of [false, true]) {
+    const serviceView = renderAgingView('sr', isPublicView);
+    assert.match(serviceView, /SLA &amp; Distribution.*<h3[^>]*>Aging Service Report<\/h3>/s);
+    assert.doesNotMatch(serviceView, /<span>(?:Remarks Table|High Impact)<\/span>|Aging Incident Report/);
+    const incidentView = renderAgingView('ir', isPublicView);
+    assert.match(incidentView, /<span>Remarks Table<\/span>.*<span>High Impact<\/span>.*<h3[^>]*>Aging Incident Report<\/h3>/s);
+  }
+  const viewProps = { requestKind: 'ir', routedIncidents: converted };
+  ui = editor(updated, false, viewProps);
+  try {
+    assert.equal(ui.activeTab(), 'remarks');
+    viewProps.requestKind = 'sr';
+    assert.equal(ui.activeTab(), 'aging', 'SR shows the SLA tab even with Remarks saved as the last tab');
+    viewProps.requestKind = 'ir';
+    assert.equal(ui.activeTab(), 'remarks');
+  } finally { ui.close(); }
+
   failArchive = true;
   await assert.rejects(saveAgingSnapshot(savedA, savedA.remarksTable, 'Test Admin'), /archive is unavailable/);
   failArchive = false;
@@ -166,9 +261,9 @@ async function verify() {
   await assert.rejects(saveAgingSnapshot(c, c.remarksTable, 'Test Admin', incidents, true), /archived, but publication failed/);
   failPublication = false;
   denied = true;
-  assert.equal(archive.GET().status, 401);
+  assert.equal((await archive.GET()).status, 401);
   await assert.rejects(saveAgingSnapshot(c, c.remarksTable, 'Test Admin'), /Sign in/);
-  console.log('Aging snapshot checks passed: copied notes/metadata, real row/bulk saves, independent same-period reports, reopen/correct, cleared notes, legacy IDs, exports, and save failures.');
+  console.log('Aging snapshot checks passed: notes, saves, archive history, IR/SR conversion and views, and publication failures.');
 }
 verify().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
   global.fetch = priorFetch;

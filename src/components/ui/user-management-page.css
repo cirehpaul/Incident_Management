@@ -6,6 +6,8 @@
 .users-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border-bottom: 1px solid var(--ui-border); }
 .users-panel-header h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
 .users-account-total { color: var(--ui-secondary); font-size: 12px; }
+.users-directory-tools { display: flex; align-items: center; gap: 8px; }
+.users-lock-status { display: block; color: var(--ui-danger); font-size: 12px; font-weight: 650; }
 .users-management .users-create-form, .users-management .users-created { padding: 20px; }
 .users-management .users-create-form fieldset { gap: 8px; }
 .users-management .users-create-form label { justify-content: flex-start; margin-top: 12px; }

@@ -1,0 +1,12 @@
+# MariaDB Server TLS/SSL Configuration
+# Place this under [mariadb] or [mysqld] in your MariaDB my.ini (Windows) or my.cnf (Linux)
+
+[mariadb]
+# Server Certificate and Key
+ssl_cert = C:/Users/cpcruz/IM/CORE/database/certs/server-cert.pem
+ssl_key  = C:/Users/cpcruz/IM/CORE/database/certs/server-key.pem
+ssl_ca   = C:/Users/cpcruz/IM/CORE/database/certs/ca-cert.pem
+
+# Optional: Require TLS for all connections
+# require_secure_transport = ON
+# tls_version = TLSv1.2,TLSv1.3

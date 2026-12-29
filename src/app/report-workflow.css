@@ -164,6 +164,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 
 .report-setup-heading h2 { font-size: 19px; line-height: 1.25; color: var(--text-primary); }
 .report-setup-heading p { color: var(--text-secondary); font-size: 13px; line-height: 1.4; }
+.report-upload-template { justify-self: start; font-size: 13px; color: var(--text-primary); text-decoration: underline; }
 
 .report-setup-fields {
   display: grid;
@@ -176,11 +177,6 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 }
 
 .report-setup-field { display: grid; gap: 5px; min-width: 0; }
-.monthly-period-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
 .report-setup-field label { color: var(--text-primary); font-size: 14px; font-weight: 650; }
 .report-setup-field label span { margin-left: 4px; color: var(--text-secondary); font-weight: 400; }
 .report-setup-field :is(input, select) {
@@ -217,6 +213,90 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 @container report-form (max-width: 28rem) {
   .report-dropzone { grid-template-columns: auto minmax(0, 1fr); }
   .report-dropzone > button { grid-column: 1 / -1; }
+}
+
+.monthly-report-setup {
+  gap: clamp(16px, 2vw, 24px);
+  padding: clamp(16px, 2.5vw, 28px);
+  border-radius: 16px;
+  box-shadow: 0 2px 4px var(--ui-shadow);
+}
+
+.monthly-report-setup .report-setup-heading h2 {
+  font-size: clamp(19px, 2vw, 24px);
+  font-weight: 750;
+}
+
+.monthly-report-setup .report-setup-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content minmax(0, 1.35fr);
+  align-items: end;
+  gap: 12px 14px;
+}
+
+.monthly-period-fields { display: contents; }
+.monthly-report-setup .report-setup-field { gap: 8px; }
+
+.monthly-setup-select { position: relative; min-width: 0; }
+.monthly-setup-select select { appearance: none; padding-inline-end: 34px; text-overflow: ellipsis; }
+.monthly-setup-select[data-leading-icon="true"] select { padding-inline-start: 36px; }
+
+.monthly-setup-select-icon, .monthly-setup-select-arrow {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  height: fit-content;
+  margin-block: auto;
+  color: var(--ui-muted);
+  pointer-events: none;
+}
+
+.monthly-setup-select-icon { inset-inline-start: 11px; }
+.monthly-setup-select-arrow { inset-inline-end: 11px; }
+
+.monthly-report-setup .monthly-setup-select select, .monthly-add-year .btn {
+  height: 47px;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--ui-surface);
+  box-shadow: 0 1px 2px var(--ui-shadow);
+}
+
+.monthly-add-year .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 0 11px;
+  color: var(--ui-link);
+  white-space: nowrap;
+}
+
+.monthly-add-year .btn:hover:enabled { background: var(--ui-selected); }
+.monthly-add-year .btn:disabled { color: var(--ui-muted); opacity: .63; cursor: not-allowed; }
+.monthly-year-feedback { order: 1; grid-column: 1 / -1; margin: 0; font-size: .875rem; }
+.monthly-year-feedback[role="status"] { color: var(--ui-success); }
+
+.monthly-report-setup .report-dropzone {
+  min-height: 116px;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ui-inset) 83%, var(--ui-surface));
+}
+
+.monthly-report-setup .report-dropzone[data-dragging="true"] { border-color: var(--ui-link); background: var(--ui-selected); }
+.monthly-report-setup .report-file-icon { border-radius: 50%; background: var(--ui-selected); }
+.monthly-report-setup .report-file-copy strong { font-size: 1rem; }
+.monthly-report-setup .report-dropzone > button { border-radius: 9px; padding-inline: 16px; }
+
+@container report-form (max-width: 41rem) {
+  .monthly-report-setup .report-setup-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container report-form (max-width: 24rem) {
+  .monthly-report-setup .report-setup-fields { grid-template-columns: minmax(0, 1fr); }
+  .monthly-add-year { justify-self: start; }
 }
 
 .raw-upload-dialog {
@@ -383,47 +463,153 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 @media (max-width: 500px) {
   .report-workflow-heading { font-size: 19px; }
 }
-.acceptable-fr-input {
-  margin-bottom: 18px;
-  padding: 20px;
-  border: 1px solid var(--ui-border, #1e293b);
-  border-radius: 16px;
-  background: var(--ui-surface, #111c30);
-  color: var(--ui-text, #e2e8f0);
-}
-
-.acceptable-fr-input h3 { margin: 0 0 8px; font-size: 16px; }
-.acceptable-fr-input p { margin: 8px 0; }
-.acceptable-fr-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
-.acceptable-fr-form input {
-  flex: 1 1 180px;
-  min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--ui-border, #1e293b);
-  border-radius: 8px;
-  background: var(--ui-inset, #091426);
-  color: inherit;
-}
-.acceptable-fr-confirmation { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 16px; }
-.acceptable-fr-confirmation label { display: flex; align-items: flex-start; gap: 8px; }
-.acceptable-fr-confirmation input { margin-top: 3px; }
-.acceptable-fr-input button:disabled { opacity: 0.5; cursor: not-allowed; }
-
 .report-ticket-actions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
   align-items: start;
-  gap: 8px;
+  gap: 10px;
 }
+
 .report-ticket-actions details {
-  border: 1px solid var(--ui-border, #1e293b);
-  border-radius: 10px;
-  background: var(--ui-surface, #111c30);
-  color: var(--ui-text, #e2e8f0);
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ui-surface) 82%, var(--ui-inset));
+  color: var(--ui-text);
+  box-shadow: 0 2px 4px var(--ui-shadow);
 }
-.report-ticket-actions summary { padding: 10px 14px; cursor: pointer; font-size: 0.875rem; font-weight: 650; }
-.report-ticket-actions summary svg { vertical-align: text-bottom; margin-inline: 4px; }
-.report-ticket-actions .acceptable-fr-input { margin: 0 12px 12px; }
+
+.report-ticket-actions summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  cursor: pointer;
+  font-size: 1rem;
+  font-weight: 700;
+  list-style: none;
+}
+
+.report-ticket-actions summary::-webkit-details-marker { display: none; }
+.report-ticket-actions summary svg { flex: none; color: var(--ui-secondary); }
+.report-ticket-actions .report-ticket-chevron { transform: rotate(-90deg); }
+.report-ticket-actions details[open] .report-ticket-chevron { transform: none; }
+
+.acceptable-fr-input {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0 12px 12px;
+  padding: clamp(14px, 1.4vw, 24px);
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: 0 1px 3px var(--ui-shadow);
+  font-size: .9rem;
+  line-height: 1.5;
+}
+
+.acceptable-fr-input h3 { margin: 0; font-size: 1.1rem; }
+.acceptable-fr-input p { margin: 0; overflow-wrap: anywhere; }
+.acceptable-fr-input > p { color: var(--ui-secondary); }
+.acceptable-fr-input [role="status"] { color: var(--ui-success); }
+.acceptable-fr-input [role="alert"] { color: var(--ui-danger); }
+
+.acceptable-fr-form { display: grid; gap: 8px; margin-top: 6px; }
+.acceptable-fr-form > label, .report-ticket-transfer-form > label { font-weight: 650; }
+.acceptable-fr-input :is(input:not([type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  box-shadow: 0 1px 2px var(--ui-shadow);
+}
+
+.report-ticket-field-icon { position: relative; min-width: 0; }
+.report-ticket-field-icon > svg {
+  position: absolute;
+  inset: 0 auto 0 11px;
+  margin-block: auto;
+  color: var(--ui-secondary);
+  pointer-events: none;
+}
+.acceptable-fr-input .report-ticket-field-icon :is(input, select) { padding-inline-start: 36px; }
+
+.acceptable-fr-confirmation { display: grid; gap: 12px; }
+.acceptable-fr-confirmation label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.acceptable-fr-confirmation input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--ui-link);
+}
+
+.report-ticket-preview, .report-ticket-current {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ui-inset) 44%, var(--ui-surface));
+}
+
+.report-ticket-preview { border-inline-start: 3px solid #deb35f; overflow-wrap: anywhere; }
+.report-ticket-preview .request-id-highlight { padding-inline: 7px; border-radius: 12px; }
+.report-ticket-preview-meta { color: var(--ui-secondary); }
+.report-ticket-preview p {
+  margin-block-start: 8px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--ui-border);
+  white-space: pre-wrap;
+}
+
+.report-ticket-current { display: flex; align-items: center; gap: 8px; }
+.report-ticket-current svg { flex: none; }
+.report-ticket-current { flex-wrap: wrap; color: var(--ui-secondary); }
+.report-ticket-current strong {
+  padding: 1px 8px;
+  border-radius: 16px;
+  background: var(--ui-inset);
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+
+.acceptable-fr-input .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  box-shadow: 0 1px 2px var(--ui-shadow);
+  font-size: inherit;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+.acceptable-fr-input .btn-secondary {
+  margin-top: 4px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+
+.report-ticket-approve-button { --ticket-button: #4938bc; }
+.report-ticket-transfer-button { --ticket-button: #2056d5; }
+.acceptable-fr-input .btn[class*="report-ticket-"] { border: 1px solid transparent; background: var(--ticket-button); color: #fff; }
+.acceptable-fr-input .btn:hover:enabled { filter: brightness(.92); }
+.acceptable-fr-input button:disabled { opacity: .55; cursor: not-allowed; }
+.report-ticket-actions :is(summary, button, input, select):focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 2px; }
 .report-ticket-approvals { margin: 12px; padding-inline-start: 24px; }
 
 .aging-update-card {
@@ -504,14 +690,24 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 }
 
 :is(.aging-report, .monthly-report-module, .weekly-report-module) {
-  --sla-matrix-response-bg: #dff3f7;
-  --sla-matrix-response-text: #164e63;
-  --sla-matrix-resolution-bg: #e0f3e6;
+  --report-panel-gap: clamp(1.25rem, 2.5vw, 1.75rem);
+  --sla-matrix-response-bg: #cceef6;
+  --sla-matrix-response-text: #154d63;
+  --sla-matrix-resolution-bg: #d9f1e1;
   --sla-matrix-resolution-text: #245b3b;
-  --sla-matrix-team-bg: #e6eefb;
-  --sla-matrix-team-text: #214575;
+  --sla-matrix-team-bg: #dceafb;
+  --sla-matrix-team-text: #183f77;
+  --sla-matrix-passed-bg: #e9f5eb;
   --sla-matrix-failure-bg: #f8e8ec;
+  --sla-matrix-rate-heading-bg: #dfedf2;
+  --sla-matrix-rate-heading-text: #244e60;
+  --sla-matrix-rate-below-bg: #f4dce2;
   --sla-matrix-total-bg: #fff6dc;
+}
+:is(.aging-report, .monthly-report-module, .weekly-report-module)[data-public-view="false"] {
+  --sla-matrix-team-bg: var(--ui-inset);
+  --sla-matrix-team-text: var(--ui-text);
+  --sla-matrix-total-bg: var(--ui-inset);
 }
 :is(.public-dashboard, .admin-shell)[data-theme="night"] :is(.aging-report, .monthly-report-module, .weekly-report-module) {
   --sla-matrix-response-bg: var(--report-tint);
@@ -520,7 +716,11 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   --sla-matrix-resolution-text: var(--ui-success);
   --sla-matrix-team-bg: var(--ui-inset);
   --sla-matrix-team-text: var(--ui-text);
+  --sla-matrix-passed-bg: var(--report-success);
   --sla-matrix-failure-bg: var(--report-danger);
+  --sla-matrix-rate-heading-bg: var(--ui-inset);
+  --sla-matrix-rate-heading-text: var(--ui-secondary);
+  --sla-matrix-rate-below-bg: var(--report-danger);
   --sla-matrix-total-bg: var(--ui-inset);
 }
 :is(.weekly-report-module, .aging-report, .monthly-report-module)[data-public-view="true"] {
@@ -533,7 +733,6 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   --sla-resolution-accent: #4c8c76;
   --sla-resolution-highlight: #d9eee5;
   --sla-failure-accent: #b75a70;
-  --sla-failure-highlight: #f7e4e9;
 }
 .sla-metric-heading {
   display: inline-flex;
@@ -542,30 +741,64 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   text-transform: none;
 }
 .sla-metric-heading svg { flex: none; }
-.aging-report { max-width: 100%; gap: 18px; }
+.report-team-disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.report-team-disclosure:hover { text-decoration: underline; }
+.report-team-disclosure svg { flex: none; }
+.report-team-disclosure[aria-expanded="true"] svg { transform: rotate(180deg); }
+:is(.weekly-incident-table, .aging-matrix-panel, .monthly-technician-table) .report-subteam-row th[scope="row"] {
+  padding-inline-start: 28px;
+  font-weight: 600;
+}
+.aging-report {
+  --aging-section-gap: clamp(16px, 2vw, 24px);
+  max-width: 100%;
+  gap: clamp(10px, 1.2vw, 16px);
+}
+.aging-report[data-active-tab="aging"] { row-gap: var(--aging-section-gap); }
 .aging-report[data-public-view="true"] {
-  --aging-header-padding: 12px 16px;
-  --aging-header-icon-size: 38px;
-  --aging-header-icon-background: var(--ui-inset);
-  --aging-header-icon-shadow: none;
   max-width: 1140px;
   margin-inline: auto;
-  gap: 14px;
 }
-.aging-report[data-public-view="true"] .aging-report-header h2 { line-height: 1.3; }
 .aging-report[data-public-view="true"][data-active-tab="remarks"] { max-width: 100%; }
+.aging-report-toolbar {
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 1.2vw, 12px);
+  min-width: 0;
+}
+.aging-report-toolbar > .aging-export-action {
+  flex: none;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
 .aging-report-tabs {
   display: flex;
-  flex-wrap: wrap;
-  align-self: flex-start;
+  min-width: 0;
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--ui-grid);
   border-radius: 10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
   background: var(--ui-inset);
 }
 .aging-report-tabs button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -579,6 +812,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.25;
+  white-space: nowrap;
   cursor: pointer;
 }
 .aging-report-tabs svg { flex: none; }
@@ -601,14 +835,32 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   background: color-mix(in srgb, var(--ui-danger) 12%, var(--ui-surface));
   color: var(--ui-danger);
 }
-@media (max-width: 500px) {
-  .aging-report-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-self: stretch;
-  }
-  .aging-report-tabs button { padding-inline: 4px; }
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-report {
+  --ui-surface: #151e2a;
+  --ui-inset: #1d2938;
+  --ui-selected: #244365;
+  --ui-grid: #35475e;
+  --ui-control-border: #7188a3;
+  --ui-link: #9accff;
+  --ui-success: #78e5bb;
+  --ui-danger: #ffa2ad;
+  --theme-focus: var(--ui-link);
+  --glass-panel-edge: var(--ui-grid);
+  --report-rule: var(--ui-grid);
+  --report-tint: #203953;
+  --report-success: #173a34;
+  --report-danger: #432631;
+  --sla-matrix-rate-heading-bg: var(--report-tint);
+  --sla-matrix-rate-heading-text: var(--ui-link);
 }
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-report-tabs button:hover {
+  background: var(--ui-surface);
+}
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-report-tabs button[aria-pressed="true"] {
+  border-color: var(--ui-link);
+  background: var(--ui-selected);
+}
+
 .aging-detail-table :is(th, td) { color: var(--ui-text); }
 :is(.aging-public-remarks-table, .aging-admin-remarks-table) { table-layout: fixed; }
 :is(.aging-public-remarks-table, .aging-admin-remarks-table) :is(th, td, .request-id-highlight) { overflow-wrap: anywhere; }
@@ -628,8 +880,8 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--ui-inset);
 }
+.aging-detail-table thead th { background: var(--sla-matrix-team-bg); color: var(--sla-matrix-team-text); }
 .aging-remarks-scroll:focus-visible { outline-offset: -3px; }
 @media screen and (min-width: 801px) {
   .aging-report[data-public-view="false"] .aging-remarks-scroll { max-height: 80dvh; }
@@ -723,7 +975,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   }
 }
 
-.aging-module { display: grid; gap: 12px; min-width: 0; }
+.aging-module { display: grid; gap: var(--aging-section-gap); min-width: 0; }
 .report-details-strip {
   display: flex;
   flex-wrap: wrap;
@@ -744,6 +996,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   overflow: hidden;
   background: var(--ui-surface);
 }
+.report-details[data-additional-total] { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(6rem, .6fr) minmax(8rem, 1fr); }
 .report-details > div {
   display: flex;
   flex-wrap: wrap;
@@ -786,6 +1039,9 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 .report-details-strip > .aging-export-action:hover { background: var(--ui-selected); }
 @media (max-width: 480px) {
   .report-details { grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, .8fr); }
+  .report-details[data-additional-total] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-details[data-additional-total] > :nth-child(3) { border-inline-start: 0; }
+  .report-details[data-additional-total] > :nth-child(n + 3) { border-block-start: 1px solid var(--ui-grid); }
   .report-details > div { padding-inline: 8px; }
   .report-details dt svg { display: none; }
 }
@@ -916,14 +1172,13 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 .report-image-capture :is(.aging-matrix-panel, .weekly-report-card, .monthly-paper-table) :is(.aging-matrix-team-heading, .th-weekly-team, .monthly-technician-heading, th[scope="row"]) {
   position: static !important;
 }
-.aging-matrix-panel {
-  min-width: 0;
-  overflow: hidden;
+:is(.weekly-report-card, .aging-matrix-panel, .monthly-sla-content .monthly-report-scroll) {
   border: 1px solid var(--ui-panel-border, var(--ui-border));
   border-radius: 12px;
   background: var(--ui-surface);
   box-shadow: 0 2px 4px var(--ui-shadow);
 }
+.aging-matrix-panel { min-width: 0; overflow: hidden; }
 .aging-matrix-title h3 { margin: 0; color: var(--ui-text); font-size: 0.9375rem; line-height: 1.35; }
 .aging-sla-table-scroll { width: 100%; min-width: 0; overflow-x: auto; }
 .aging-matrix-panel table {
@@ -939,12 +1194,15 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 }
 .aging-matrix-team-column { width: 18%; }
 .aging-matrix-panel :is(th, td) {
-  padding: 5px 6px;
+  padding: 4px 6px;
   border-bottom: 1px solid var(--ui-grid);
   text-align: center;
+  vertical-align: middle;
   overflow-wrap: anywhere;
 }
-.aging-matrix-panel thead th { background: var(--ui-inset); font-weight: 700; }
+.aging-matrix-panel :is(th, td):not(:last-child) { border-inline-end: 1px solid var(--ui-grid); }
+.aging-matrix-panel thead th { padding-block: 8px; background: var(--ui-surface); font-weight: 700; }
+.aging-matrix-panel :is(tbody, tfoot) { font-size: .8125rem; }
 .aging-matrix-panel thead .aging-matrix-group {
   background: var(--sla-matrix-response-bg);
   color: var(--sla-matrix-response-text);
@@ -954,8 +1212,14 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   color: var(--sla-matrix-resolution-text);
 }
 .aging-matrix-panel thead .aging-matrix-failed-heading { background: var(--sla-matrix-failure-bg); color: var(--ui-danger); }
-.aging-distribution-table thead tr:last-child th { background: #e6eefb; }
-.aging-matrix-panel thead .sla-metric-heading { vertical-align: middle; }
+.aging-matrix-panel .aging-distribution-table thead tr:last-child th {
+  background: var(--sla-matrix-team-bg);
+  color: var(--sla-matrix-team-text);
+}
+:is(.aging-matrix-panel, .monthly-paper-table, .weekly-incident-table) .sla-metric-heading {
+  vertical-align: middle;
+  font-size: .875rem;
+}
 .aging-matrix-panel tbody tr { --aging-row-background: var(--ui-surface); }
 .aging-matrix-panel tbody tr:nth-child(even) { --aging-row-background: var(--ui-page); }
 .aging-matrix-panel tbody :is(th, td) { background: var(--aging-row-background); }
@@ -967,39 +1231,88 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   border-inline-end: 1px solid var(--ui-grid);
   text-align: start;
 }
-.aging-matrix-panel :is(.aging-matrix-team-heading, tbody th[scope="row"]) {
+.aging-matrix-panel tbody th[scope="row"] {
   background: var(--sla-matrix-team-bg);
   color: var(--sla-matrix-team-text);
 }
+.aging-matrix-panel .aging-sla-comparison-table thead .aging-matrix-team-heading { text-align: center; }
 .aging-matrix-panel tbody tr:focus-within th[scope="row"],
 .aging-matrix-panel tbody tr:hover th[scope="row"] { background: var(--ui-selected); }
-.aging-matrix-panel :is(thead, tbody) [data-period="current"] {
-  background: color-mix(in srgb, var(--ui-selected) 48%, var(--ui-surface));
-  font-weight: 750;
+.aging-matrix-panel .aging-sla-comparison-table thead [data-period] {
+  background: var(--sla-matrix-rate-heading-bg);
+  color: var(--sla-matrix-rate-heading-text);
 }
-.aging-matrix-panel [data-period="previous"] { color: var(--ui-secondary); }
 .aging-matrix-panel :is(.sla-failed-count, [data-failed="true"]) {
   color: var(--ui-danger);
   font-weight: 750;
 }
 .aging-matrix-panel .sla-failed-count {
-  background: color-mix(in srgb, var(--sla-failure-highlight, #f7e4e9) 65%, var(--ui-surface));
+  background: var(--sla-matrix-failure-bg);
 }
 .aging-matrix-panel tfoot :is(th, td) {
-  background: var(--ui-inset);
+  background: var(--sla-matrix-total-bg);
   border-bottom: 0;
   font-weight: 800;
 }
-.aging-matrix-panel tfoot [data-period="current"] { background: var(--ui-selected); }
-.aging-sla-comparison-table tfoot :is(th, td) { background: var(--sla-matrix-total-bg); }
-.aging-distribution-table [data-period="current"] { color: #7e293b; }
-.aging-distribution-table [data-period="previous"] { color: #74480f; }
-.aging-distribution-table thead [data-period="current"],
-.aging-distribution-table tfoot [data-period="current"] { background: #fae9ed; }
-.aging-distribution-table thead [data-period="previous"],
-.aging-distribution-table tfoot [data-period="previous"] { background: #fcf0da; }
-.aging-distribution-table tbody [data-period="current"] { background: #fdf4f6; }
-.aging-distribution-table tbody [data-period="previous"] { background: #fdf8ed; }
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-matrix-panel tbody tr:nth-child(even) {
+  --aging-row-background: var(--ui-inset);
+}
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-matrix-panel tbody tr:is(:hover, :focus-within) {
+  --aging-row-background: var(--ui-selected);
+}
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-matrix-panel tfoot :is(th, td) {
+  border-block-start: 1px solid var(--ui-control-border);
+}
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-sla-comparison-table thead [data-period="previous"] {
+  background: var(--ui-inset);
+  color: var(--ui-secondary);
+}
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-sla-comparison-table [data-sla-passed="true"] {
+  background: var(--sla-matrix-passed-bg);
+  color: var(--ui-success);
+}
+:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-sla-comparison-table [data-failed="true"] {
+  background: var(--sla-matrix-failure-bg);
+}
+.aging-distribution-table {
+  --aging-totals-outline: #27445f;
+  --aging-totals-divider: #cbd7e2;
+}
+:is(.admin-shell, .public-dashboard)[data-theme="night"] .aging-distribution-table {
+  --aging-totals-outline: #8ba6bf;
+  --aging-totals-divider: #60738b;
+}
+.aging-matrix-panel table.aging-distribution-table :is(thead, tbody, tfoot) tr > [data-period="current"] {
+  border-inline-end-color: var(--aging-totals-divider);
+}
+/* Paint the outline over the grid so it does not affect cell dimensions. */
+.aging-distribution-table [data-period] { position: relative; }
+.aging-distribution-table [data-period]::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+  border: 0 solid var(--aging-totals-outline);
+  pointer-events: none;
+}
+.aging-distribution-table :is(thead, tbody) [data-period]::after { inset-block-end: -1px; }
+.aging-distribution-table [data-period="current"]::after {
+  inset-inline-end: -1px;
+  border-inline-start-width: 1px;
+}
+.aging-distribution-table [data-period="previous"]::after { border-inline-end-width: 1px; }
+.aging-distribution-table thead [data-period]::after { border-block-start-width: 1px; }
+.aging-distribution-table tfoot [data-period]::after { border-block-end-width: 1px; }
+.public-dashboard[data-theme="night"] .aging-distribution-table tfoot [data-period]::after { inset-block-start: -1px; }
+.aging-distribution-table thead [data-period="previous"]::after { border-start-end-radius: 10px; }
+.aging-distribution-table tfoot [data-period="previous"]::after { border-end-end-radius: 10px; }
+.aging-distribution-table :is(thead, tfoot) [data-period="current"] {
+  background: var(--sla-matrix-rate-heading-bg);
+  color: var(--sla-matrix-rate-heading-text);
+}
+.aging-distribution-table :is(thead, tfoot) [data-period="previous"] {
+  background: var(--ui-inset);
+  color: var(--ui-secondary);
+}
 :is(.aging-matrix-count, .weekly-sla-count, .monthly-count-link) {
   display: inline-flex;
   justify-content: center;
@@ -1020,8 +1333,29 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 :is(.aging-matrix-count, .weekly-sla-count, .monthly-count-link):focus-visible { outline-offset: 0; }
 .weekly-sla-count.is-failed { color: var(--ui-danger); font-weight: 750; }
 
-.aging-sla-comparison-table :is(.aging-matrix-group.is-resolution, thead tr + tr th:nth-child(5), tbody td:nth-child(7), tfoot td:nth-child(7)),
-.aging-distribution-table [data-period="current"] { border-inline-start: 1px solid var(--ui-grid); }
+:is(.weekly-incident-table, .aging-sla-comparison-table, .monthly-paper-table) thead :is(.th-sub-passed, .sla-passed-heading) {
+  background: var(--sla-matrix-passed-bg);
+  color: var(--ui-success);
+}
+tfoot .sla-pass-rate[data-sla-result="met"] { color: var(--ui-success); }
+tfoot .sla-pass-rate[data-sla-result="below"] { color: var(--ui-danger); }
+tfoot td:has(> .sla-pass-rate[data-sla-result="met"]) { --sla-rate-bg: var(--sla-matrix-passed-bg); }
+tfoot td:has(> .sla-pass-rate[data-sla-result="below"]) { --sla-rate-bg: var(--sla-matrix-rate-below-bg); }
+:is(.weekly-report-module, .aging-report, .monthly-report-module)
+  :is(.weekly-incident-table, .aging-sla-comparison-table, .monthly-paper-table)
+  tfoot > tr > td:has(> span.sla-pass-rate[data-sla-result]) { background: var(--sla-rate-bg); }
+
+.sla-missing-rate {
+  display: inline-grid;
+  justify-items: center;
+  align-items: center;
+  color: var(--ui-muted);
+  white-space: nowrap;
+}
+.sla-missing-rate > * { grid-area: 1 / 1; }
+.sla-missing-rate-label { opacity: 0; font-size: .6875rem; font-style: italic; font-weight: 500; }
+td:hover > .sla-missing-rate .sla-missing-rate-dash { visibility: hidden; }
+td:hover > .sla-missing-rate .sla-missing-rate-label { opacity: 1; }
 
 .aging-previous-week-table-wrapper { max-width: 100%; overflow-x: auto; }
 .aging-previous-week-table-wrapper table { min-width: 600px; }
@@ -1029,7 +1363,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 .itsm-report-wrapper.weekly-report-module {
   flex-direction: column;
   align-items: stretch;
-  gap: 14px;
+  gap: var(--report-panel-gap);
   width: 100%;
   min-width: 0;
   margin-inline: auto;
@@ -1075,6 +1409,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   line-height: 1.3;
 }
 .report-result-period { color: var(--ui-secondary); font-size: .8125rem; }
+.report-request-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .weekly-module-period {
   display: flex;
   align-items: center;
@@ -1126,11 +1461,6 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 }
 .weekly-report-module[data-public-view="true"] .itsm-dashboard-canvas { overflow: visible; }
 .weekly-report-module[data-public-view="false"] .itsm-dashboard-canvas { max-width: none; }
-.weekly-report-module[data-public-view="false"] .weekly-report-card {
-  --weekly-team-background: var(--ui-inset);
-  --weekly-team-text: var(--ui-text);
-  --sla-matrix-total-bg: var(--ui-inset);
-}
 .weekly-admin-table-title {
   margin: 0;
   padding: 12px 16px;
@@ -1149,7 +1479,7 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 .weekly-sla-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
-  gap: 12px;
+  gap: var(--report-panel-gap) 12px;
   width: 100%;
 }
 .weekly-sla-summary-card {
@@ -1213,25 +1543,10 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 .weekly-table-hint { display: none; color: var(--ui-secondary); font-size: 0.75rem; }
 
 .weekly-report-card {
-  --weekly-team-background: #dceafb;
-  --weekly-team-text: #183f77;
-  --weekly-response-heading: #cceef6;
-  --weekly-response-text: #154d63;
-  --weekly-resolution-heading: #d9f1e1;
-  --weekly-resolution-text: #245b3b;
-  --weekly-passed-background: #e9f5eb;
-  --weekly-rate-heading: #dfedf2;
-  --weekly-rate-heading-text: #244e60;
-  --weekly-total-rate-background: #f4dce2;
-  --weekly-total-rate-text: #802638;
   width: 100%;
   margin: 0;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--ui-panel-border, var(--ui-border));
-  border-radius: 12px;
-  background: var(--ui-surface);
-  box-shadow: 0 2px 4px var(--ui-shadow);
 }
 .weekly-table-responsive { width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .weekly-table-responsive:focus-visible { outline-offset: -3px; }
@@ -1256,9 +1571,8 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 }
 .weekly-incident-table :is(th, td):not(:last-child) { border-inline-end: 1px solid var(--ui-grid); }
 .weekly-incident-table thead th { background: var(--ui-surface); font-weight: 700; }
-.weekly-incident-table thead .th-weekly-fr { background: var(--weekly-response-heading); color: var(--weekly-response-text); }
-.weekly-incident-table thead .th-weekly-rt { background: var(--weekly-resolution-heading); color: var(--weekly-resolution-text); }
-.weekly-incident-table .sla-metric-heading { vertical-align: middle; font-size: 0.875rem; }
+.weekly-incident-table thead .th-weekly-fr { background: var(--sla-matrix-response-bg); color: var(--sla-matrix-response-text); }
+.weekly-incident-table thead .th-weekly-rt { background: var(--sla-matrix-resolution-bg); color: var(--sla-matrix-resolution-text); }
 .weekly-incident-table :is(tbody, tfoot) { font-size: 0.8125rem; }
 .weekly-incident-table :is(tbody, tfoot) :is(th, td) { padding-block: 4px; }
 .weekly-incident-table tbody tr:nth-child(even) td:not(.td-weekly-failed-breach) { background: var(--ui-page); }
@@ -1271,12 +1585,8 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 }
 .weekly-incident-table .th-weekly-team { text-align: center; }
 .weekly-incident-table .td-weekly-team {
-  background: var(--weekly-team-background);
-  color: var(--weekly-team-text);
-}
-.weekly-incident-table .th-sub-passed {
-  background: var(--weekly-passed-background);
-  color: var(--ui-success);
+  background: var(--sla-matrix-team-bg);
+  color: var(--sla-matrix-team-text);
 }
 .weekly-incident-table :is(.th-sub-failed, .td-weekly-failed-breach) {
   background: var(--sla-matrix-failure-bg);
@@ -1285,17 +1595,13 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
 .weekly-incident-table .td-weekly-failed-breach { font-weight: 750; }
 .weekly-incident-table .weekly-na-text { color: var(--ui-muted); font-style: italic; font-weight: 500; }
 .weekly-incident-table thead [data-period] {
-  background: var(--weekly-rate-heading);
-  color: var(--weekly-rate-heading-text);
+  background: var(--sla-matrix-rate-heading-bg);
+  color: var(--sla-matrix-rate-heading-text);
 }
 .weekly-incident-table tfoot :is(th, td) {
   border-bottom: 0;
   background: var(--sla-matrix-total-bg);
   font-weight: 750;
-}
-.weekly-incident-table tfoot [data-period] {
-  background: var(--weekly-total-rate-background);
-  color: var(--weekly-total-rate-text);
 }
 @media (max-width: 860px) {
   .weekly-table-hint { display: block; margin-bottom: 6px; }
@@ -1305,24 +1611,6 @@ button.report-progress-step:hover { background: var(--bg-card-hover); }
   --sla-column-header: var(--ui-inset);
   --sla-response-highlight: var(--report-tint);
   --sla-resolution-highlight: var(--report-success);
-  --sla-failure-highlight: var(--report-danger);
-}
-:is(.public-dashboard, .admin-shell)[data-theme="night"] .weekly-report-card {
-  --weekly-team-background: var(--ui-inset);
-  --weekly-team-text: var(--ui-text);
-  --weekly-response-heading: var(--report-tint);
-  --weekly-response-text: var(--ui-link);
-  --weekly-resolution-heading: var(--report-success);
-  --weekly-resolution-text: var(--ui-success);
-  --weekly-passed-background: var(--report-success);
-  --weekly-rate-heading: var(--ui-inset);
-  --weekly-rate-heading-text: var(--ui-secondary);
-  --weekly-total-rate-background: var(--report-tint);
-  --weekly-total-rate-text: var(--ui-link);
-}
-:is(.public-dashboard, .admin-shell)[data-theme="night"] .aging-distribution-table thead tr:last-child th {
-  background: var(--sla-matrix-team-bg);
-  color: var(--sla-matrix-team-text);
 }
 
 

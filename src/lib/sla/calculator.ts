@@ -3,7 +3,7 @@ import type { TeamSLAResult, SLAReport, WeeklyCompletion, WeeklyReportData } fro
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
 import { toValidDate, isCreatedOutsideOfficeHours, isISSTeam } from '@/lib/aging/calculator';
 import { getImportedSLAStatus } from './status';
-import { getIncidentTeam, getReportTeamOrder } from '@/lib/report/teams';
+import { getReportTeamOrder, groupReportIncidentsByTeam } from '@/lib/report/teams';
 export { isStatusOverdue } from './status';
 
 
@@ -263,32 +263,18 @@ function calculateTotalRow(teamResults: TeamSLAResult[]): TeamSLAResult {
   };
 }
 
-function groupByTeam(incidents: Incident[]): Record<string, Incident[]> {
-  const groups: Record<string, Incident[]> = {};
-
-  for (const inc of incidents) {
-    const team = getIncidentTeam(inc);
-    if (!groups[team]) {
-      groups[team] = [];
-    }
-    groups[team].push(inc);
-  }
-
-  return groups;
-}
-
 export function calculateSLAReport(
   incidents: Incident[],
   teamOrder: string[] = REPORT_TEAMS,
   referenceDate: Date = new Date()
 ): SLAReport {
-  const grouped = groupByTeam(incidents);
+  const grouped = groupReportIncidentsByTeam(incidents);
 
   const firstResponse: TeamSLAResult[] = [];
   const resolutionTime: TeamSLAResult[] = [];
 
   for (const team of getReportTeamOrder(incidents, teamOrder)) {
-    const teamIncidents = grouped[team] || [];
+    const teamIncidents = grouped.get(team) ?? [];
     firstResponse.push(calculateFirstResponseSLA(team, teamIncidents, referenceDate));
     resolutionTime.push(calculateResolutionSLA(team, teamIncidents, referenceDate));
   }
@@ -415,6 +401,8 @@ export function refreshWeeklyTicketTotals(data: WeeklyReportData, incidents: Inc
   return {
     ...data,
     currentWeek,
+    ecsSds: undefined,
+    ecsIss: undefined,
     weeklyCompletion: calculateWeeklyCompletion(incidents, referenceDate),
     teamOrder: currentWeek.firstResponse.map((row) => row.teamName),
   };

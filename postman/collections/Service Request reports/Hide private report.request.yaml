@@ -1,0 +1,13 @@
+$kind: http-request
+order: 3000
+url: '{{baseUrl}}/api/reports/service-requests'
+method: GET
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('The automatically loaded public dataset excludes the private upload', () => {
+        pm.response.to.have.status(200);
+        const { records } = pm.response.json();
+        pm.expect(records.some(record => record.subject === pm.collectionVariables.get('testTitle'))).to.equal(false);
+      });

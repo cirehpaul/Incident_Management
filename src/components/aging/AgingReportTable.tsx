@@ -1,25 +1,30 @@
-﻿'use client';
+'use client';
 
 import React, { useRef, useState, useMemo, useEffect, useCallback, useId } from 'react';
 import { ChartColumn, Flame, NotebookText, Trash2, Edit2, Check, X } from 'lucide-react';
-import type { AgingReportData, AgingRemarksRow, AgingBucket, RemarksTableData, HighImpactIncident } from '@/types/aging';
+import type { AgingReportData, AgingRemarksRow, AgingBucket, RemarksTableData, HighImpactIncident, AgingSLARow, TeamAgingResult } from '@/types/aging';
 import type { Incident } from '@/types/incident';
 import { AGING_BUCKET_ORDER, AGING_BUCKET_LABELS } from '@/types/aging';
-import { buildRemarksTableData, filterOpenIncidents } from '@/lib/aging/calculator';
+import { buildRemarksTableData, filterOpenIncidents, getAutomaticRemarksTeam } from '@/lib/aging/calculator';
 import { removeAgingRemarksTicket } from '@/lib/aging/report';
 import { saveAgingSnapshot } from '@/lib/aging/snapshot';
 import { fetchDepartmentMappings } from '@/lib/api/client';
 import { DEFAULT_DEPARTMENT_MAPPINGS } from '@/lib/departments/mappings';
 import { RequestIdLink } from '@/components/report/RequestIdLink';
-import { SLAMetricHeading } from '@/components/report/SLATableLabels';
+import { ReportTeamDisclosure, SLAMetricHeading, SLAPassRate } from '@/components/report/SLATableLabels';
 import { ReportImageExport } from '@/components/report/ReportImageExport';
 import { SLAObjectives } from '@/components/report/SLAObjectives';
-import { ReportDetailsStrip } from '@/components/report/ReportDetailsStrip';
+
 import { ReportResultHeader } from '@/components/report/ReportResultHeader';
 import { ArchiveReportButton } from '@/components/report/ArchiveReportButton';
 import { HighImpactInput } from '@/components/aging/HighImpactInput';
 import { ReportTicketActions } from '@/components/report/ReportTicketActions';
+import { RequestKindSwitch } from '@/components/report/RequestKindSwitch';
+import type { RequestKind } from '@/types/incident';
+import { splitRequests } from '@/lib/report/request-kind';
+import { agingRequestView, initialReportRequestKind, selectAgingRemarks } from '@/lib/report/request-view';
 import { normalizeReportRequestId, type ReportTicketAction } from '@/lib/report/ticket-edits';
+import { ECS_SDS, ECS_ISS, ECS_HRAD, SDS_UNCLASSIFIED, ISS_UNCLASSIFIED, agingTeamSlaRows, agingTeamDistribution, groupedReportOrder, previousTeamRate, previousTeamAgingCount, type ReportTeamParent } from '@/lib/report/team-groups';
 
 interface AgingReportTableProps {
   data: AgingReportData;
@@ -39,8 +44,10 @@ interface AgingReportTableProps {
   isPublicView?: boolean;
   periodControl?: React.ReactNode;
   headingLevel?: 1 | 2;
-  exportAction?: React.ReactNode;
-  onEditTicket?: (action: ReportTicketAction, requestId: string) => void;
+  exportAction?: (data: AgingReportData, incidents: Incident[], kind: RequestKind) => React.ReactNode;
+  requestKind?: RequestKind;
+  onSwitchRequestKind?: (kind: RequestKind) => void;
+  onEditTicket?: (action: ReportTicketAction, requestId: string, technician?: string) => void;
 }
 
 const DATE_SPLIT_REGEX = /(\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?:[ \t]*-[ \t]*)?)/g;
@@ -70,9 +77,9 @@ function renderSingleColorUpdateText(text: string) {
 }
 
 export function AgingReportTable({
-  data,
+  data: fullReport,
   onCellClick,
-  routedIncidents,
+  routedIncidents: allIncidents,
   onSaveReport,
   onUpdateRemarksRow,
   accountName = 'System User',
@@ -81,6 +88,8 @@ export function AgingReportTable({
   headingLevel,
   exportAction,
   onEditTicket,
+  requestKind: selectedKind,
+  onSwitchRequestKind,
 }: AgingReportTableProps) {
   const reportRef = useRef<HTMLDivElement>(null);
   const slaPanelRef = useRef<HTMLElement>(null);
@@ -88,8 +97,21 @@ export function AgingReportTable({
   const objectivesRef = useRef<HTMLDivElement>(null);
   const assignmentDepartment = useRef<HTMLSelectElement>(null);
   const distributionHeadingId = useId();
+  const [slaExpanded, setSlaExpanded] = useState<Partial<Record<ReportTeamParent, boolean>>>({});
+  const [agingExpanded, setAgingExpanded] = useState<Partial<Record<ReportTeamParent, boolean>>>({});
   const [isSaved, setIsSaved] = useState(false);
-  const [activeTab, setActiveTabState] = useState<'aging' | 'remarks' | 'high-impact'>(() => {
+  const [localKind, setLocalKind] = useState(() => initialReportRequestKind(allIncidents));
+  const kind = selectedKind ?? localKind;
+  const isServiceRequestView = kind === 'sr';
+  const canSwitch = Boolean(onSwitchRequestKind || (!isPublicView && allIncidents));
+  const routedIncidents = useMemo(() => canSwitch && allIncidents ? splitRequests(allIncidents)[kind] : allIncidents,
+    [allIncidents, canSwitch, kind]);
+  const data = useMemo(() => canSwitch
+    ? agingRequestView(fullReport, kind, routedIncidents ?? [], allIncidents ?? [])
+    : fullReport, [canSwitch, fullReport, kind, routedIncidents, allIncidents]);
+  const visibleIds = useMemo(() => data === fullReport ? undefined
+    : new Set(routedIncidents?.map(ticket => normalizeReportRequestId(ticket.requestId))), [data, fullReport, routedIncidents]);
+  const [incidentTab, setActiveTabState] = useState<'aging' | 'remarks' | 'high-impact'>(() => {
     if (typeof window !== 'undefined') {
       try {
         const stored = sessionStorage.getItem('smac_active_report_tab');
@@ -98,25 +120,29 @@ export function AgingReportTable({
     }
     return 'aging';
   });
+  const activeTab = isServiceRequestView ? 'aging' : incidentTab;
 
   const setActiveTab = useCallback((tab: 'aging' | 'remarks' | 'high-impact') => {
+    if (isServiceRequestView) return;
     setActiveTabState(tab);
     if (typeof window !== 'undefined') {
       try {
         sessionStorage.setItem('smac_active_report_tab', tab);
       } catch { }
     }
-  }, []);
+  }, [isServiceRequestView]);
 
   const [highImpactIncidents, setHighImpactIncidents] = useState<HighImpactIncident[]>(
-    () => data.highImpactIncidents || []
+    () => fullReport.highImpactIncidents || []
   );
 
   useEffect(() => {
-    if (data.highImpactIncidents) {
-      setHighImpactIncidents(data.highImpactIncidents);
+    if (fullReport.highImpactIncidents) {
+      setHighImpactIncidents(fullReport.highImpactIncidents);
     }
-  }, [data.highImpactIncidents]);
+  }, [fullReport.highImpactIncidents]);
+  const visibleHighImpact = visibleIds
+    ? highImpactIncidents.filter(ticket => visibleIds.has(normalizeReportRequestId(ticket.requestId))) : highImpactIncidents;
 
   const [editingHighImpactId, setEditingHighImpactId] = useState<string | null>(null);
   const [editingHighImpactNote, setEditingHighImpactNote] = useState<string>('');
@@ -215,7 +241,7 @@ export function AgingReportTable({
     };
   }, [loadBackendData]);
 
-  const normalizeResponsibleTeam = useCallback((resp: string | undefined, _contextStr = ''): string => {
+  const normalizeResponsibleTeam = useCallback((resp: string | undefined): string => {
     const raw = (resp || '').trim();
     if (!raw) return '';
 
@@ -239,13 +265,13 @@ export function AgingReportTable({
   }, []);
 
   const remarksData = useMemo(() => {
-    let baseTable = data.remarksTable;
+    let baseTable = fullReport.remarksTable;
     if (!baseTable || baseTable.rows.length === 0) {
-      if (routedIncidents && routedIncidents.length > 0) {
+      if (allIncidents && allIncidents.length > 0) {
         baseTable = buildRemarksTableData(
-          routedIncidents,
-          new Date(data.generatedAt || Date.now()),
-          data.reportPeriod
+          allIncidents,
+          new Date(fullReport.asOf || fullReport.generatedAt),
+          fullReport.reportPeriod
         );
       }
     }
@@ -280,7 +306,7 @@ export function AgingReportTable({
         isUnsaved = true;
       }
 
-      resp = normalizeResponsibleTeam(resp, `${dept} ${row.description}`);
+      resp = getAutomaticRemarksTeam(row.category) ?? normalizeResponsibleTeam(resp);
 
       return {
         ...row,
@@ -299,14 +325,16 @@ export function AgingReportTable({
       totalRecords: mergedRows.length,
     };
   }, [
-    data.remarksTable,
-    data.generatedAt,
-    data.reportPeriod,
-    routedIncidents,
+    fullReport.remarksTable,
+    fullReport.asOf,
+    fullReport.generatedAt,
+    fullReport.reportPeriod,
+    allIncidents,
     savedRows,
     unsavedEdits,
     normalizeResponsibleTeam,
   ]);
+  const visibleRemarks = useMemo(() => selectAgingRemarks(remarksData, visibleIds) ?? remarksData, [remarksData, visibleIds]);
 
   const updateAsOfDate = useMemo(() => {
     if (remarksData.periodTo) {
@@ -414,11 +442,13 @@ export function AgingReportTable({
     if (isPublicView || isSavingRemarks) return;
     const local = unsavedEdits[row.requestId];
     const base = committedRemarks.current || remarksData;
-    const remarks = { ...base, rows: base.rows.map(saved => saved.requestId === row.requestId
-      ? { ...row, ...local, isUnsaved: true } : saved) };
+    const remarks = {
+      ...base, rows: base.rows.map(saved => saved.requestId === row.requestId
+        ? { ...row, ...local, isUnsaved: true } : saved)
+    };
     setSavingRows(prev => ({ ...prev, [row.requestId]: true }));
     try {
-      const snapshot = await saveAgingSnapshot({ ...data, highImpactIncidents }, remarks, accountName, routedIncidents);
+      const snapshot = await saveAgingSnapshot({ ...fullReport, highImpactIncidents }, remarks, accountName, allIncidents);
       acceptSavedSnapshot(snapshot);
       setUnsavedEdits(prev => {
         const next = { ...prev };
@@ -444,11 +474,13 @@ export function AgingReportTable({
     if (!keys.length) return;
     const base = committedRemarks.current || remarksData;
     const byId = new Map(remarksData.rows.map(row => [row.requestId, row]));
-    const remarks = { ...base, rows: base.rows.map(row => pending[row.requestId]
-      ? { ...byId.get(row.requestId)!, isUnsaved: true } : row) };
+    const remarks = {
+      ...base, rows: base.rows.map(row => pending[row.requestId]
+        ? { ...byId.get(row.requestId)!, isUnsaved: true } : row)
+    };
     setIsBulkSaving(true);
     try {
-      const snapshot = await saveAgingSnapshot({ ...data, highImpactIncidents }, remarks, accountName, routedIncidents);
+      const snapshot = await saveAgingSnapshot({ ...fullReport, highImpactIncidents }, remarks, accountName, allIncidents);
       acceptSavedSnapshot(snapshot);
       setUnsavedEdits(prev => {
         const next = { ...prev };
@@ -469,7 +501,7 @@ export function AgingReportTable({
     if (isPublicView || isSavingRemarks) return;
     setIsSavingReport(true);
     try {
-      const snapshot = await saveAgingSnapshot({ ...data, highImpactIncidents }, remarksData, accountName, routedIncidents, true);
+      const snapshot = await saveAgingSnapshot({ ...fullReport, highImpactIncidents }, remarksData, accountName, allIncidents, true);
       acceptSavedSnapshot(snapshot);
       setUnsavedEdits({});
       onSaveReport?.(snapshot);
@@ -481,10 +513,10 @@ export function AgingReportTable({
     } finally { setIsSavingReport(false); }
   };
 
-  const handleTicketEdit = (action: ReportTicketAction, id: string) => {
+  const handleTicketEdit = (action: ReportTicketAction, id: string, technician?: string) => {
     if (!onEditTicket) return;
-    onEditTicket(action, id);
-    if (action === 'delete') {
+    onEditTicket(action, id, technician);
+    if (action === 'transfer-to-sr') {
       if (committedRemarks.current) committedRemarks.current = removeAgingRemarksTicket(committedRemarks.current, id);
       setUnsavedEdits((pending) => {
         const remaining = { ...pending };
@@ -516,7 +548,7 @@ export function AgingReportTable({
     const deptSet = new Set<string>();
     const teamSet = new Set<string>();
 
-    for (const r of remarksData.rows) {
+    for (const r of visibleRemarks.rows) {
       if (r.department) deptSet.add(r.department);
       if (r.responsibleOrDependency) teamSet.add(r.responsibleOrDependency);
     }
@@ -528,10 +560,10 @@ export function AgingReportTable({
       departments: Array.from(deptSet).sort(),
       teams: Array.from(teamSet).sort(),
     };
-  }, [remarksData.rows, availableDepartments]);
+  }, [visibleRemarks.rows, availableDepartments]);
 
   const filteredAndSortedRows = useMemo(() => {
-    let result = [...remarksData.rows];
+    let result = [...visibleRemarks.rows];
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
@@ -586,7 +618,7 @@ export function AgingReportTable({
 
     return result;
   }, [
-    remarksData.rows,
+    visibleRemarks.rows,
     searchQuery,
     deptFilter,
     teamFilter,
@@ -627,7 +659,58 @@ export function AgingReportTable({
     }
   };
 
-  const formatComparisonRate = (rate: number | null) => rate === null ? '—' : `${rate.toFixed(1)}%`;
+  const sdsSla = useMemo(() => agingTeamSlaRows(data.slaRows, routedIncidents), [data.slaRows, routedIncidents]);
+  const sdsAging = useMemo(() => agingTeamDistribution(data.agingRows, routedIncidents), [data.agingRows, routedIncidents]);
+  const issSla = useMemo(() => agingTeamSlaRows(data.slaRows, routedIncidents, ECS_ISS), [data.slaRows, routedIncidents]);
+  const issAging = useMemo(() => agingTeamDistribution(data.agingRows, routedIncidents, ECS_ISS), [data.agingRows, routedIncidents]);
+  const hradSla = useMemo(() => agingTeamSlaRows(data.slaRows, routedIncidents, ECS_HRAD), [data.slaRows, routedIncidents]);
+  const hradAging = useMemo(() => agingTeamDistribution(data.agingRows, routedIncidents, ECS_HRAD), [data.agingRows, routedIncidents]);
+  const slaGroups = { [ECS_SDS]: sdsSla, [ECS_ISS]: issSla, [ECS_HRAD]: hradSla };
+  const agingGroups = { [ECS_SDS]: sdsAging, [ECS_ISS]: issAging, [ECS_HRAD]: hradAging };
+
+  function renderSlaRow(row: AgingSLARow, parent?: ReportTeamParent) {
+    const child = parent !== undefined && row.teamName !== parent;
+    const rtPrev = parent ? previousTeamRate(data.previousWeek.sla, 'resolutionTime', row.teamName, child, parent) : data.previousWeek.sla?.resolutionTime[row.teamName];
+    return (
+      <tr role="row" key={row.teamName} className={child ? 'report-subteam-row' : undefined}>
+        <th scope="row" role="rowheader">{parent && !child ? <ReportTeamDisclosure name={row.teamName} expanded={Boolean(slaExpanded[parent])}
+          onToggle={() => setSlaExpanded((open) => ({ ...open, [parent]: !open[parent] }))} /> : row.teamName}</th>
+        <td role="cell" data-label="Total Tickets">{renderIncidentCount(row.totalIRs || 0, `${row.teamName} — Total Tickets`, row.incidentIds)}</td>
+        <td role="cell" data-label="Failed" className={row.resolutionTime.failed > 0 ? 'sla-failed-count' : undefined}>
+          {renderIncidentCount(row.resolutionTime.failed, `${row.teamName} — Resolution Response Failed`, row.resolutionTime.failedIds)}
+        </td>
+        <td role="cell" data-label="Passed" data-sla-passed={row.resolutionTime.passed > 0}>{renderIncidentCount(row.resolutionTime.passed, `${row.teamName} — Resolution Response Passed`, row.resolutionTime.passedIds)}</td>
+        <td role="cell" className="aging-sla-rate-cell" data-period="current" data-label="This week"><SLAPassRate rate={row.resolutionTime.slaPassRate} fractionDigits={1} /></td>
+        <td role="cell" className="aging-sla-rate-cell" data-period="previous" data-label="Last week"><SLAPassRate rate={rtPrev} fractionDigits={1} /></td>
+      </tr>
+    );
+  }
+
+  function renderAgingRow(row: TeamAgingResult, parent?: ReportTeamParent) {
+    const child = parent !== undefined && row.teamName !== parent;
+    const grouped = parent === ECS_ISS ? data.previousWeek.ecsIssTeamTotals : data.previousWeek.ecsSdsTeamTotals;
+    const previous = parent
+      ? previousTeamAgingCount(data.previousWeek.teamTotals, grouped, row.teamName, child, parent)
+      : data.previousWeek.teamTotals[row.teamName];
+    return (
+      <tr role="row" key={row.teamName} className={child ? 'report-subteam-row' : undefined}>
+        <th scope="row" role="rowheader">{parent && !child ? <ReportTeamDisclosure name={row.teamName} expanded={Boolean(agingExpanded[parent])}
+          onToggle={() => setAgingExpanded((open) => ({ ...open, [parent]: !open[parent] }))} /> : row.teamName}</th>
+        {AGING_BUCKET_ORDER.map(bucket => {
+          const count = row.buckets[bucket] || 0;
+          return (
+            <td role="cell" key={bucket} data-label={AGING_BUCKET_LABELS[bucket]} data-aging-bucket={bucket}>
+              {count > 0 ? <span className="aging-bucket-count">{renderIncidentCount(count, `${row.teamName} — ${AGING_BUCKET_LABELS[bucket]}`, row.bucketIncidentIds[bucket])}</span> : '—'}
+            </td>
+          );
+        })}
+        <td role="cell" data-period="current" data-label="This week">
+          {row.totalAging > 0 ? renderIncidentCount(row.totalAging, `${row.teamName} — Total Aging ${kind.toUpperCase()}s`, row.incidentIds) : '—'}
+        </td>
+        <td role="cell" data-period="previous" data-label="Last week">{previous ?? '—'}</td>
+      </tr>
+    );
+  }
 
   return (
     <div ref={reportRef} className="aging-report" data-public-view={isPublicView} data-active-tab={activeTab} style={{ width: '100%', minWidth: 0, display: 'flex', flexDirection: 'column' }} id="aging-report-canvas">
@@ -662,67 +745,23 @@ export function AgingReportTable({
           </button>
         </div>
       )}
-      {isPublicView ? <div
+      <ReportResultHeader
         className="aging-report-header"
-        style={{
-          background: 'var(--glass-panel, linear-gradient(145deg, var(--ui-surface, #111c30) 0%, var(--ui-surface, #0d1a2e) 100%))',
-          border: '1px solid var(--ui-panel-border, var(--ui-border))',
-          borderRadius: '16px',
-          padding: 'var(--aging-header-padding, 18px 24px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '14px',
-          boxShadow: '0 4px 20px var(--ui-shadow, rgba(0,0,0,0.25))',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <div
-            style={{
-              width: 'var(--aging-header-icon-size, 44px)',
-              height: 'var(--aging-header-icon-size, 44px)',
-              borderRadius: '12px',
-              background: 'var(--aging-header-icon-background, linear-gradient(135deg, #d97706, #dc2626))',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '22px',
-              boxShadow: 'var(--aging-header-icon-shadow, 0 4px 14px rgba(217,119,6,0.3))',
-            }}
-          >
-            ⏳
-          </div>
-          <div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-              <h2 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--ui-text, #f8fafc)', margin: 0, letterSpacing: '-0.01em' }}>
-                Aging Incident Report
-              </h2>
-              {!periodControl && <span
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  padding: '2px 8px',
-                  borderRadius: '999px',
-                  background: 'rgba(245,158,11,0.15)',
-                  border: '1px solid rgba(245,158,11,0.3)',
-                  color: 'var(--ui-warning, #fbbf24)',
-                }}
-              >
-                {data.reportPeriod || 'Current Period'}
-              </span>}
-            </div>
-          </div>
-        </div>
-
-        {periodControl}
-      </div> : (
-        <ReportResultHeader
-          title="Aging Incident Report"
-          icon="⏳"
-          headingLevel={headingLevel}
-          periodLabel={data.reportPeriod}
-          actions={<>
+        title={canSwitch ? `Aging ${kind.toUpperCase()} SLA Report` : 'Aging SLA Report'}
+        icon="⏳"
+        headingLevel={isPublicView ? 2 : headingLevel}
+        periodControl={canSwitch ? <div className="report-request-controls">
+          {periodControl ?? <span className="report-result-period">{data.reportPeriod}</span>}
+          <RequestKindSwitch kind={kind} disabled={isSavingRemarks} onSwitch={next => {
+            setDeptFilter('ALL');
+            setTeamFilter('ALL');
+            setCurrentPage(1);
+            (onSwitchRequestKind ?? setLocalKind)(next);
+          }} />
+        </div> : isPublicView ? periodControl : undefined}
+        periodLabel={data.reportPeriod || (isPublicView ? 'Current Period' : undefined)}
+        actions={!isPublicView && (
+          <>
             {unsavedCount > 0 && (
               <button
                 type="button"
@@ -748,10 +787,10 @@ export function AgingReportTable({
               archived={isSaved}
               disabled={isSavingRemarks}
             />
-            {exportAction}
-          </>}
-        />
-      )}
+            {exportAction?.({ ...data, remarksTable: visibleRemarks, highImpactIncidents: visibleHighImpact }, routedIncidents ?? [], kind)}
+          </>
+        )}
+      />
 
       {!isPublicView && onEditTicket && routedIncidents && (
         <ReportTicketActions
@@ -759,114 +798,91 @@ export function AgingReportTable({
           failedIds={data.slaRows.flatMap((row) => row.firstResponse.failedIds)}
           reportName="aging report"
           busy={isSavingRemarks}
+          requestKind={kind}
           onApprove={(id) => handleTicketEdit('accept-first-response', id)}
-          onDelete={(id) => handleTicketEdit('delete', id)}
+          onConvert={(id, destination) => handleTicketEdit(destination === 'sr' ? 'convert-to-sr' : 'convert-to-ir', id)}
+          onTransfer={(id, technician) => handleTicketEdit('transfer', id, technician)}
+          technicians={data.teamOrder}
         />
       )}
 
-      <div className="aging-report-tabs" role="group" aria-label="Aging report views">
-        <button type="button" aria-pressed={activeTab === 'aging'} onClick={() => setActiveTab('aging')}>
-          <ChartColumn size={16} aria-hidden="true" />
-          <span>SLA &amp; Distribution</span>
-        </button>
-        <button type="button" aria-pressed={activeTab === 'remarks'} onClick={() => setActiveTab('remarks')}>
-          <NotebookText size={16} aria-hidden="true" />
-          <span>Remarks Table</span>
-          {remarksData.totalRecords > 0 && (
-            <span className="aging-report-tab-count">{remarksData.totalRecords}</span>
+      <div className="aging-report-toolbar">
+        <div className="aging-report-tabs" role="group" aria-label="Aging report views">
+          <button type="button" aria-pressed={activeTab === 'aging'} onClick={() => setActiveTab('aging')}>
+            <ChartColumn size={16} aria-hidden="true" />
+            <span>SLA &amp; Distribution</span>
+          </button>
+          {!isServiceRequestView && (
+            <>
+              <button type="button" aria-pressed={activeTab === 'remarks'} onClick={() => setActiveTab('remarks')}>
+                <NotebookText size={16} aria-hidden="true" />
+                <span>Remarks Table</span>
+              </button>
+              <button type="button" aria-pressed={activeTab === 'high-impact'} onClick={() => setActiveTab('high-impact')}>
+                <Flame size={16} aria-hidden="true" />
+                <span>High Impact</span>
+                {visibleHighImpact.length > 0 && (
+                  <span className="aging-report-tab-count is-high-impact">{visibleHighImpact.length}</span>
+                )}
+              </button>
+            </>
           )}
-        </button>
-        <button type="button" aria-pressed={activeTab === 'high-impact'} onClick={() => setActiveTab('high-impact')}>
-          <Flame size={16} aria-hidden="true" />
-          <span>High Impact</span>
-          {highImpactIncidents.length > 0 && (
-            <span className="aging-report-tab-count is-high-impact">{highImpactIncidents.length}</span>
-          )}
-        </button>
+        </div>
+        {activeTab === 'aging' && (
+          <ReportImageExport
+            sources={[
+              ...(isPublicView ? [{
+                panel: objectivesRef, title: 'Aging SLA Objectives', filename: 'aging-sla-objectives.png', cropToPanel: true,
+              }] : []),
+              { panel: slaPanelRef, title: 'SLA Compliance', filename: 'aging-sla-compliance.png' },
+              { panel: distributionPanelRef, title: 'Aging Distribution', filename: 'aging-distribution.png' },
+            ]}
+            dialogTitle="Save Aging images"
+            period={data.reportPeriod}
+          />
+        )}
       </div>
+
       {activeTab === 'aging' && (
         <div className="aging-module">
-          <ReportDetailsStrip
-            from={remarksData.periodFrom}
-            to={remarksData.periodTo}
-            totalRecords={remarksData.rows.length ? remarksData.totalRecords : data.agingGrandTotal}
-          >
-            <ReportImageExport
-              sources={[
-                ...(isPublicView ? [{
-                  panel: objectivesRef, title: 'Aging SLA Objectives', filename: 'aging-sla-objectives.png', cropToPanel: true,
-                }] : []),
-                { panel: slaPanelRef, title: 'SLA Compliance', filename: 'aging-sla-compliance.png' },
-                { panel: distributionPanelRef, title: 'Aging Distribution', filename: 'aging-distribution.png' },
-              ]}
-              dialogTitle="Save Aging images"
-              period={data.reportPeriod}
-            />
-          </ReportDetailsStrip>
-
           <section ref={slaPanelRef} className="aging-matrix-panel" aria-label="SLA compliance">
             <div className="aging-sla-table-scroll" tabIndex={isPublicView ? 0 : undefined} role={isPublicView ? 'region' : undefined}
               aria-label={isPublicView ? 'Aging SLA results table' : undefined}>
-              <table className="aging-sla-comparison-table" role="table" aria-label="First response and resolution by technician">
-                <colgroup><col className="aging-matrix-team-column" /><col style={{ width: '10%' }} /></colgroup>
+              <table className="aging-sla-comparison-table" role="table" aria-label="Open Ticket Resolution SLA by technician">
+                <colgroup><col className="aging-matrix-team-column" /><col style={{ width: '12%' }} /></colgroup>
                 <colgroup>
-                  <col style={{ width: '6%' }} /><col style={{ width: '6%' }} />
-                  <col style={{ width: '12%' }} /><col style={{ width: '12%' }} />
-                </colgroup>
-                <colgroup>
-                  <col style={{ width: '6%' }} /><col style={{ width: '6%' }} />
-                  <col style={{ width: '12%' }} /><col style={{ width: '12%' }} />
+                  <col style={{ width: '10%' }} /><col style={{ width: '10%' }} />
+                  <col style={{ width: '18%' }} /><col style={{ width: '18%' }} />
                 </colgroup>
                 <thead role="rowgroup">
                   <tr role="row">
                     <th className="aging-matrix-team-heading" rowSpan={2} scope="col" role="columnheader">Technician</th>
-                    <th rowSpan={2} scope="col" role="columnheader">Total IRs</th>
-                    <th className="aging-matrix-group" colSpan={4} scope="colgroup" role="columnheader"><SLAMetricHeading metric="response" /></th>
-                    <th className="aging-matrix-group is-resolution" colSpan={4} scope="colgroup" role="columnheader"><SLAMetricHeading metric="resolution" /></th>
+                    <th rowSpan={2} scope="col" role="columnheader">Total Tickets</th>
+                    <th className="aging-matrix-group is-resolution" colSpan={4} scope="colgroup" role="columnheader">Open Ticket Resolution SLA</th>
                   </tr>
                   <tr role="row">
-                    {['response', 'resolution'].map(metric => (
-                      <React.Fragment key={metric}>
-                        <th className="aging-matrix-failed-heading" scope="col" role="columnheader">Failed</th>
-                        <th scope="col" role="columnheader">Passed</th>
-                        <th scope="col" role="columnheader" data-period="current">SLA pass rate<br />This week</th>
-                        <th scope="col" role="columnheader" data-period="previous" title={data.previousWeek.sourcePeriod}>SLA pass rate<br />Last week</th>
-                      </React.Fragment>
-                    ))}
+                    <th className="aging-matrix-failed-heading" scope="col" role="columnheader">Failed</th>
+                    <th className="sla-passed-heading" scope="col" role="columnheader">Passed</th>
+                    <th scope="col" role="columnheader" data-period="current">SLA pass rate<br />This week</th>
+                    <th scope="col" role="columnheader" data-period="previous" title={data.previousWeek.sourcePeriod}>SLA pass rate<br />Last week</th>
                   </tr>
                 </thead>
                 <tbody role="rowgroup">
-                  {data.slaRows.map(row => (
-                    <tr role="row" key={row.teamName}>
-                      <th scope="row" role="rowheader">{row.teamName}</th>
-                      <td role="cell" data-label="Tickets">{renderIncidentCount(row.totalIRs || 0, `${row.teamName} — Total IRs`, row.incidentIds)}</td>
-                      <td role="cell" data-label="Failed" className={row.firstResponse.failed > 0 ? 'sla-failed-count' : undefined}>
-                        {renderIncidentCount(row.firstResponse.failed, `${row.teamName} — FR Failed`, row.firstResponse.failedIds)}
-                      </td>
-                      <td role="cell" data-label="Passed" data-sla-passed={row.firstResponse.passed > 0}>{renderIncidentCount(row.firstResponse.passed, `${row.teamName} — FR Passed`, row.firstResponse.passedIds)}</td>
-                      <td role="cell" className="aging-sla-rate-cell" data-period="current" data-label="This week">{formatComparisonRate(row.firstResponse.slaPassRate)}</td>
-                      <td role="cell" className="aging-sla-rate-cell" data-period="previous" data-label="Last week">{formatComparisonRate(data.previousWeek.sla?.firstResponse[row.teamName] ?? null)}</td>
-                      <td role="cell" data-label="Failed" className={row.resolutionTime.failed > 0 ? 'sla-failed-count' : undefined}>
-                        {renderIncidentCount(row.resolutionTime.failed, `${row.teamName} — RT Failed`, row.resolutionTime.failedIds)}
-                      </td>
-                      <td role="cell" data-label="Passed" data-sla-passed={row.resolutionTime.passed > 0}>{renderIncidentCount(row.resolutionTime.passed, `${row.teamName} — RT Passed`, row.resolutionTime.passedIds)}</td>
-                      <td role="cell" className="aging-sla-rate-cell" data-period="current" data-label="This week">{formatComparisonRate(row.resolutionTime.slaPassRate)}</td>
-                      <td role="cell" className="aging-sla-rate-cell" data-period="previous" data-label="Last week">{formatComparisonRate(data.previousWeek.sla?.resolutionTime[row.teamName] ?? null)}</td>
-                    </tr>
-                  ))}
+                  {groupedReportOrder(sdsSla.rows, { [ECS_SDS]: sdsSla.summary, [ECS_ISS]: issSla.summary, [ECS_HRAD]: hradSla.summary }).flatMap((row) => {
+                    const parent = row.teamName === ECS_SDS || row.teamName === ECS_ISS || row.teamName === ECS_HRAD ? row.teamName : undefined;
+                    return [renderSlaRow(row, parent), ...(parent && slaExpanded[parent] ? slaGroups[parent].children
+                      .filter((team) => team.teamName !== SDS_UNCLASSIFIED && team.teamName !== ISS_UNCLASSIFIED)
+                      .map((team) => renderSlaRow(team, parent)) : [])];
+                  })}
                 </tbody>
                 <tfoot role="rowgroup">
                   <tr role="row">
                     <th scope="row" role="rowheader">Total</th>
-                    <td role="cell" data-label="Tickets">{data.slaTotals.totalIRs}</td>
-                    <td role="cell" data-label="Failed" data-failed={data.slaTotals.firstResponse.failed > 0}>{data.slaTotals.firstResponse.failed}</td>
-                    <td role="cell" data-label="Passed" data-sla-passed={data.slaTotals.firstResponse.passed > 0}>{data.slaTotals.firstResponse.passed}</td>
-                    <td role="cell" className="aging-sla-rate-cell" data-period="current" data-label="This week">{formatComparisonRate(data.slaTotals.firstResponse.slaPassRate)}</td>
-                    <td role="cell" className="aging-sla-rate-cell" data-period="previous" data-label="Last week">{formatComparisonRate(data.previousWeek.sla?.firstResponseTotal ?? null)}</td>
+                    <td role="cell" data-label="Total Tickets">{data.slaTotals.totalIRs}</td>
                     <td role="cell" data-label="Failed" data-failed={data.slaTotals.resolutionTime.failed > 0}>{data.slaTotals.resolutionTime.failed}</td>
                     <td role="cell" data-label="Passed" data-sla-passed={data.slaTotals.resolutionTime.passed > 0}>{data.slaTotals.resolutionTime.passed}</td>
-                    <td role="cell" className="aging-sla-rate-cell" data-period="current" data-label="This week">{formatComparisonRate(data.slaTotals.resolutionTime.slaPassRate)}</td>
-                    <td role="cell" className="aging-sla-rate-cell" data-period="previous" data-label="Last week">{formatComparisonRate(data.previousWeek.sla?.resolutionTimeTotal ?? null)}</td>
+                    <td role="cell" className="aging-sla-rate-cell" data-period="current" data-label="This week"><SLAPassRate rate={data.slaTotals.resolutionTime.slaPassRate} fractionDigits={1} /></td>
+                    <td role="cell" className="aging-sla-rate-cell" data-period="previous" data-label="Last week"><SLAPassRate rate={data.previousWeek.sla?.resolutionTimeTotal} fractionDigits={1} /></td>
                   </tr>
                 </tfoot>
               </table>
@@ -885,10 +901,10 @@ export function AgingReportTable({
                 <thead role="rowgroup">
                   <tr role="row">
                     <th className="aging-matrix-title" colSpan={AGING_BUCKET_ORDER.length + 1} scope="colgroup" role="columnheader">
-                      <h3 id={distributionHeadingId}>Aging Incident Report</h3>
+                      <h3 id={distributionHeadingId}>{isServiceRequestView ? 'Aging Service Report' : 'Aging Incident Report'}</h3>
                     </th>
-                    <th rowSpan={2} scope="col" role="columnheader" data-period="current">Total aging IRs<br />This week</th>
-                    <th rowSpan={2} scope="col" role="columnheader" data-period="previous" title={data.previousWeek.sourcePeriod}>Total aging IRs<br />Last week</th>
+                    <th rowSpan={2} scope="col" role="columnheader" data-period="current">Total tickets<br />This week</th>
+                    <th rowSpan={2} scope="col" role="columnheader" data-period="previous" title={data.previousWeek.sourcePeriod}>Total tickets<br />Last week</th>
                   </tr>
                   <tr role="row">
                     <th className="aging-matrix-team-heading" scope="col" role="columnheader">Technician</th>
@@ -898,23 +914,12 @@ export function AgingReportTable({
                   </tr>
                 </thead>
                 <tbody role="rowgroup">
-                  {data.agingRows.map(row => (
-                    <tr role="row" key={row.teamName}>
-                      <th scope="row" role="rowheader">{row.teamName}</th>
-                      {AGING_BUCKET_ORDER.map(bucket => {
-                        const count = row.buckets[bucket] || 0;
-                        return (
-                          <td role="cell" key={bucket} data-label={AGING_BUCKET_LABELS[bucket]} data-aging-bucket={bucket}>
-                            {count > 0 ? <span className="aging-bucket-count">{renderIncidentCount(count, `${row.teamName} — ${AGING_BUCKET_LABELS[bucket]}`, row.bucketIncidentIds[bucket])}</span> : '—'}
-                          </td>
-                        );
-                      })}
-                      <td role="cell" data-period="current" data-label="This week">
-                        {row.totalAging > 0 ? renderIncidentCount(row.totalAging, `${row.teamName} — Total Aging IRs`, row.incidentIds) : '—'}
-                      </td>
-                      <td role="cell" data-period="previous" data-label="Last week">{data.previousWeek.teamTotals[row.teamName] ?? '—'}</td>
-                    </tr>
-                  ))}
+                  {groupedReportOrder(sdsAging.rows, { [ECS_SDS]: sdsAging.summary, [ECS_ISS]: issAging.summary, [ECS_HRAD]: hradAging.summary }).flatMap((row) => {
+                    const parent = row.teamName === ECS_SDS || row.teamName === ECS_ISS || row.teamName === ECS_HRAD ? row.teamName : undefined;
+                    return [renderAgingRow(row, parent), ...(parent && agingExpanded[parent] ? agingGroups[parent].children
+                      .filter((team) => team.teamName !== SDS_UNCLASSIFIED && team.teamName !== ISS_UNCLASSIFIED)
+                      .map((team) => renderAgingRow(team, parent)) : [])];
+                  })}
                 </tbody>
                 <tfoot role="rowgroup">
                   <tr role="row">
@@ -931,7 +936,7 @@ export function AgingReportTable({
         </div>
       )}
       {activeTab === 'remarks' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--report-panel-gap)' }}>
           <div
             className="aging-remarks-toolbar"
             style={{
@@ -1072,13 +1077,14 @@ export function AgingReportTable({
                     visibleRows.map((row) => {
                       const isRowUnsaved = Boolean(row.isUnsaved);
                       const isSaving = Boolean(savingRows[row.requestId]);
-                      const currentTeam = normalizeResponsibleTeam(row.responsibleOrDependency);
+                      const currentTeam = row.responsibleOrDependency;
+                      const automaticTeam = getAutomaticRemarksTeam(row.category);
                       const isEditingAssignment = editingAssignmentId === row.requestId;
 
                       const severityColor = row.agingDays > 30 ? 'var(--ui-danger)'
                         : row.agingDays >= 15 ? 'var(--ui-orange)'
-                        : row.agingDays >= 8 ? 'var(--ui-warning)'
-                        : 'var(--ui-success)';
+                          : row.agingDays >= 8 ? 'var(--ui-warning)'
+                            : 'var(--ui-success)';
 
                       return (
                         <tr
@@ -1189,10 +1195,12 @@ export function AgingReportTable({
                                     </label>
                                     <label>
                                       Responsible team
-                                      <select value={currentTeam} disabled={isSavingRemarks}
+                                      <select value={currentTeam} disabled={isSavingRemarks || Boolean(automaticTeam)}
                                         onChange={(e) => handleResponsibleChange(row, e.target.value)}>
                                         {(!currentTeam || currentTeam === 'Not Assigned') && <option value="">-- Team --</option>}
-                                        {getAllowedTeams(row.department).map((team) => <option key={team} value={team}>{team}</option>)}
+                                        {(automaticTeam ? [automaticTeam] : getAllowedTeams(row.department)).map((team) => (
+                                          <option key={team} value={team}>{team}</option>
+                                        ))}
                                       </select>
                                     </label>
                                   </div>
@@ -1306,21 +1314,21 @@ export function AgingReportTable({
         </div>
       )}
       {activeTab === 'high-impact' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--report-panel-gap)' }}>
           {!isPublicView && (
             <HighImpactInput
-              remarksRows={remarksData.rows}
+              remarksRows={visibleRemarks.rows}
               routedIncidents={routedIncidents}
               existingIds={highImpactIncidents.map((h) => h.requestId)}
               accountName={accountName}
               onAdd={(item) => {
                 const updated = [...highImpactIncidents, item];
                 setHighImpactIncidents(updated);
-                onSaveReport?.({ ...data, highImpactIncidents: updated });
+                onSaveReport?.({ ...fullReport, highImpactIncidents: updated });
               }}
             />
           )}
-          {highImpactIncidents.length === 0 ? (
+          {visibleHighImpact.length === 0 ? (
             <p style={{ color: 'var(--ui-muted, #64748b)', fontSize: '13px', padding: '32px 0', textAlign: 'center' }}>
               No high impact incidents designated for this period.
             </p>
@@ -1459,12 +1467,12 @@ export function AgingReportTable({
                     </tr>
                   </thead>
                   <tbody>
-                    {highImpactIncidents.map((item) => {
+                    {visibleHighImpact.map((item) => {
                       const isEditing = editingHighImpactId === item.requestId;
                       const severityColor = item.agingDays > 30 ? 'var(--ui-danger, #ef4444)'
                         : item.agingDays >= 15 ? 'var(--ui-orange, #f97316)'
-                        : item.agingDays >= 8 ? 'var(--ui-warning, #f59e0b)'
-                        : 'var(--ui-success, #10b981)';
+                          : item.agingDays >= 8 ? 'var(--ui-warning, #f59e0b)'
+                            : 'var(--ui-success, #10b981)';
 
                       return (
                         <tr
@@ -1612,7 +1620,7 @@ export function AgingReportTable({
                                           : h
                                       );
                                       setHighImpactIncidents(updated);
-                                      onSaveReport?.({ ...data, highImpactIncidents: updated });
+                                      onSaveReport?.({ ...fullReport, highImpactIncidents: updated });
                                       setEditingHighImpactId(null);
                                       setToastMessage({ text: `Updated recent note for ${item.requestId}`, type: 'success' });
                                     }}
@@ -1704,7 +1712,7 @@ export function AgingReportTable({
                                   onClick={() => {
                                     const updated = highImpactIncidents.filter((h) => h.requestId !== item.requestId);
                                     setHighImpactIncidents(updated);
-                                    onSaveReport?.({ ...data, highImpactIncidents: updated });
+                                    onSaveReport?.({ ...fullReport, highImpactIncidents: updated });
                                   }}
                                   style={{
                                     background: 'transparent',

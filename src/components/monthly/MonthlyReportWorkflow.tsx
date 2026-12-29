@@ -1,28 +1,35 @@
 ﻿'use client';
 
-import React, { useReducer, useCallback, useState, useEffect } from 'react';
+import React, { useReducer, useCallback, useState, useEffect, useMemo } from 'react';
+import { Inbox } from 'lucide-react';
 import type { Account } from '@/lib/auth';
 import { isAdmin } from '@/lib/auth';
-import type { ColumnMapping, Incident } from '@/types/incident';
+import type { ColumnMapping, Incident, RequestKind } from '@/types/incident';
 import type { MonthlyReportData } from '@/types/monthly';
 
 import { readIncidentUpload } from '@/lib/excel/incident-upload';
 import { toValidDate } from '@/lib/aging/calculator';
 import { approveAcceptableFR, calculateMonthlyReport, refreshStoredMonthlyReport } from '@/lib/monthly/calculator';
+import { applyReportTicketEdit, createReportTicketTransfer } from '@/lib/report/ticket-edits';
+import { canonicalMonthlyTechnician, getTechnician } from '@/lib/monthly/technician';
 import { updateMonthlyRootCause, type MonthlyRootCauseField } from '@/lib/monthly/root-cause';
 
 import { Stepper } from '@/components/ui/Stepper';
+import { monthlyRequestView, moveMonthlyRequestToSR } from '@/lib/monthly/request-view';
+import { getRequestKind, splitRequests } from '@/lib/report/request-kind';
+import { RequestKindSwitch } from '@/components/report/RequestKindSwitch';
 import { ReportWorkflowHeader } from '@/components/report/ReportWorkflowHeader';
 import { ReportSetup } from '@/components/report/ReportSetup';
 import { ValidationSummaryView } from '@/components/validation/ValidationSummary';
 import { MonthlyReportTable } from '@/components/monthly/MonthlyReportTable';
-import { MonthlyPeriodPicker, type MonthlyPeriodSelection } from '@/components/monthly/MonthlyPeriodPicker';
+import { MonthlyPeriodPicker, MonthlySetupSelect, type MonthlyPeriodSelection } from '@/components/monthly/MonthlyPeriodPicker';
 import { ReportExportButton } from '@/components/report/ReportExportButton';
 import { DetailModal } from '@/components/report/DetailModal';
 import { saveReport, type StoredReport } from '@/lib/storage/report-storage';
 import { persistServerMonthlyReport } from '@/lib/api/client';
 
 import { DEFAULT_COLUMN_MAPPING } from '@/types/incident';
+import { DEFAULT_LAST_MONTHLY_REPORT_YEAR, FIRST_MONTHLY_REPORT_YEAR } from '@/lib/monthly/period';
 
 
 type MonthlyStep = 'upload' | 'validation' | 'report';
@@ -55,7 +62,7 @@ type MonthlyAction =
   | { type: 'SET_REPORT'; data: MonthlyReportData }
   | { type: 'SET_ARCHIVE_TARGET'; target: MonthlyArchiveTarget }
   | { type: 'SET_ACCEPTABLE_FR'; incidents: Incident[]; data: MonthlyReportData }
-  | { type: 'DELETE_INCIDENT'; incidents: Incident[]; data: MonthlyReportData }
+  | { type: 'SET_REPORT_TICKETS'; incidents: Incident[]; data: MonthlyReportData }
   | { type: 'SET_PERIOD'; period: MonthlyPeriodSelection }
   | { type: 'SET_STORAGE_DESTINATION'; destination: 'both' | 'local' | 'server' }
   | { type: 'SET_PROCESSING'; val: boolean }
@@ -87,6 +94,12 @@ const init: MonthlyState = {
   detailModal: { isOpen: false, title: '', incidentIds: [] },
 };
 
+function initialMonthlyState(): MonthlyState {
+  const currentYear = Number(new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Taipei' }).format(new Date()));
+  const year = Math.min(DEFAULT_LAST_MONTHLY_REPORT_YEAR, Math.max(FIRST_MONTHLY_REPORT_YEAR, currentYear));
+  return { ...init, reportPeriod: { month: '', year: String(year) } };
+}
+
 function reducer(state: MonthlyState, action: MonthlyAction): MonthlyState {
   switch (action.type) {
     case 'SET_STEP': return { ...state, step: action.step, error: null };
@@ -106,7 +119,7 @@ function reducer(state: MonthlyState, action: MonthlyAction): MonthlyState {
     case 'SET_REPORT': return { ...state, reportData: action.data };
     case 'SET_ARCHIVE_TARGET': return { ...state, archiveTarget: action.target };
     case 'SET_ACCEPTABLE_FR': return { ...state, incidents: action.incidents, reportData: action.data };
-    case 'DELETE_INCIDENT': return { ...state, incidents: action.incidents, reportData: action.data };
+    case 'SET_REPORT_TICKETS': return { ...state, incidents: action.incidents, reportData: action.data };
     case 'SET_PERIOD': return { ...state, reportPeriod: action.period };
     case 'SET_STORAGE_DESTINATION': return { ...state, storageDestination: action.destination };
     case 'SET_PROCESSING': return { ...state, isProcessing: action.val };
@@ -130,7 +143,7 @@ function reducer(state: MonthlyState, action: MonthlyAction): MonthlyState {
     }
     case 'OPEN_MODAL': return { ...state, detailModal: { isOpen: true, title: action.title, incidentIds: action.ids } };
     case 'CLOSE_MODAL': return { ...state, detailModal: { isOpen: false, title: '', incidentIds: [] } };
-    case 'RESET': return { ...init };
+    case 'RESET': return initialMonthlyState();
     default: return state;
   }
 }
@@ -156,7 +169,8 @@ export function MonthlyReportWorkflow({
   account,
   initialStoredReport,
 }: MonthlyReportWorkflowProps) {
-  const [state, dispatch] = useReducer(reducer, init);
+  const [state, dispatch] = useReducer(reducer, init, initialMonthlyState);
+  const [requestKind, setRequestKind] = useState<RequestKind>('ir');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -169,6 +183,7 @@ export function MonthlyReportWorkflow({
       const data = refreshStoredMonthlyReport(initialStoredReport.data, initialStoredReport.incidents);
       const incidents = initialStoredReport.incidents?.length ? initialStoredReport.incidents : data.allTickets ?? [];
       dispatch({ type: 'SET_REPORT', data: { ...data, allTickets: incidents, closedTickets: data.closedTickets ?? [] } });
+      setRequestKind(incidents.length > 0 && incidents.every(item => getRequestKind(item) === 'sr') ? 'sr' : 'ir');
       dispatch({ type: 'SET_ARCHIVE_TARGET', target: { id, title, period, savedAt, syncPublished: !initialStoredReport.privateOnly } });
       dispatch({ type: 'SET_STORAGE_DESTINATION', destination: 'local' });
       dispatch({
@@ -210,6 +225,7 @@ export function MonthlyReportWorkflow({
   const handleGenerateReport = useCallback(() => {
     if (!reportPeriod) return;
     const report = calculateMonthlyReport(state.incidents, reportPeriod);
+    setRequestKind(state.incidents.every(item => getRequestKind(item) === 'sr') ? 'sr' : 'ir');
     dispatch({ type: 'SET_REPORT', data: report });
     dispatch({ type: 'SET_STEP', step: 'report' });
     setSaved(false);
@@ -266,30 +282,40 @@ export function MonthlyReportWorkflow({
     setSaved(false);
   }, [account, state.incidents, state.reportData]);
 
-  const handleDeleteIncident = useCallback((requestId: string) => {
+  const handleMonthlyTicketChange = useCallback((requestId: string, technician: string) => {
     if (!isAdmin(account) || !state.reportData) throw new Error('Admin access is required.');
     const currentIncidents = state.incidents.length > 0 ? state.incidents : state.reportData.allTickets;
-    const remainingIncidents = currentIncidents.filter(
-      (inc) => inc.requestId && inc.requestId.trim().toLowerCase() !== requestId.trim().toLowerCase()
-    );
-    if (remainingIncidents.length === currentIncidents.length) {
-      throw new Error(`Incident with Request ID "${requestId}" not found.`);
-    }
+    const edit = createReportTicketTransfer(currentIncidents, requestId,
+      technician.trim() ? canonicalMonthlyTechnician(technician) : technician, account, getTechnician);
+    const updatedIncidents = applyReportTicketEdit(currentIncidents, edit);
     const calculated = calculateMonthlyReport(
-      remainingIncidents,
+      updatedIncidents,
       state.reportData.reportPeriod,
       state.reportData.teamOrder,
       toValidDate(state.reportData.generatedAt) ?? undefined
     );
     dispatch({
-      type: 'DELETE_INCIDENT',
-      incidents: remainingIncidents,
+      type: 'SET_REPORT_TICKETS',
+      incidents: updatedIncidents,
       data: { ...state.reportData, ...calculated, reportTitle: state.reportData.reportTitle },
     });
     setSaved(false);
   }, [account, state.incidents, state.reportData]);
 
+  const handleTransferToSR = useCallback((ticket: Incident) => {
+    if (!isAdmin(account) || !state.reportData) throw new Error('Admin access is required.');
+    const incidents = moveMonthlyRequestToSR(state.incidents, ticket.requestId);
+    const data = calculateMonthlyReport(incidents, state.reportData.reportPeriod, state.reportData.teamOrder,
+      toValidDate(state.reportData.generatedAt) ?? undefined);
+    dispatch({ type: 'SET_REPORT_TICKETS', incidents, data: { ...state.reportData, ...data, reportTitle: state.reportData.reportTitle } });
+    setSaved(false);
+    return 'monthly' as const;
+  }, [account, state.incidents, state.reportData]);
+
   const { archiveTarget, reportData, incidents } = state;
+  const groups = useMemo(() => splitRequests(incidents), [incidents]);
+  const view = useMemo(() => reportData && monthlyRequestView(reportData, requestKind, incidents),
+    [reportData, requestKind, incidents]);
   const handleSaveReport = useCallback(async (destination: MonthlyState['storageDestination']) => {
     if (saving || !isAdmin(account) || !reportData) return;
     setSaving(true);
@@ -387,14 +413,16 @@ export function MonthlyReportWorkflow({
       )}
       <div className={showingReport ? 'app-content report-results-content' : 'app-content'}>
         {state.step === 'upload' && (
-          <ReportSetup onFileSelected={handleFileSelected} isProcessing={state.isProcessing}
+          <ReportSetup className="monthly-report-setup" fileLabel="IR and SR data file" onFileSelected={handleFileSelected} isProcessing={state.isProcessing} showUploadTemplate
             disabledReason={reportPeriod ? undefined : 'Select the month and year to upload.'}>
-            <MonthlyPeriodPicker value={state.reportPeriod} disabled={state.isProcessing}
+            <MonthlyPeriodPicker value={state.reportPeriod} disabled={state.isProcessing} canManageYears={isAdmin(account)}
               onChange={period => dispatch({ type: 'SET_PERIOD', period })} />
             <div className="report-setup-field">
               <label htmlFor="storage-destination">Save report to</label>
-              <select
+              <MonthlySetupSelect
                 id="storage-destination"
+                icon={<Inbox size={20} />}
+                disabled={state.isProcessing}
                 value={state.storageDestination}
                 onChange={(e) =>
                   dispatch({
@@ -406,27 +434,36 @@ export function MonthlyReportWorkflow({
                 <option value="both">Archive and publish</option>
                 <option value="server">Publish to public dashboard</option>
                 <option value="local">Private archive only</option>
-              </select>
+              </MonthlySetupSelect>
             </div>
           </ReportSetup>
         )}
         {state.step === 'validation' && state.validationSummary && (
-          <ValidationSummaryView
-            summary={state.validationSummary}
-            onProceed={handleGenerateReport}
-            onBack={() => dispatch({ type: 'SET_STEP', step: 'upload' })}
-          />
+          <>
+            <p className="monthly-request-counts">{groups.ir.length.toLocaleString()} IR · {groups.sr.length.toLocaleString()} SR</p>
+            <ValidationSummaryView
+              summary={state.validationSummary}
+              onProceed={handleGenerateReport}
+              onBack={() => dispatch({ type: 'SET_STEP', step: 'upload' })}
+            />
+          </>
         )}
-        {state.step === 'report' && state.reportData && (
+        {state.step === 'report' && view && (
           <MonthlyReportTable
-            data={state.reportData}
+            data={view}
+            requestKind={requestKind}
+            periodControl={<div className="report-request-controls">
+              <span className="report-result-period">{view.reportPeriod}</span>
+              <RequestKindSwitch kind={requestKind} onSwitch={setRequestKind} disabled={saving} />
+            </div>}
             headingLevel={showWorkflow ? 2 : 1}
             onCellClick={handleCellClick}
-            routedIncidents={state.incidents}
+            routedIncidents={groups[requestKind]}
             isAdmin={isAdmin(account)}
             onUpdateIncident={handleUpdateIncident}
             onAddAcceptableFR={handleAddAcceptableFR}
-            onDeleteIncident={handleDeleteIncident}
+            onTransferToSR={handleTransferToSR}
+            onTransferIncident={handleMonthlyTicketChange}
             onSaveReport={() => handleSaveReport(state.storageDestination)}
             onSaveChanges={() => handleSaveReport(state.storageDestination)}
             isArchived={saved}
@@ -435,9 +472,9 @@ export function MonthlyReportWorkflow({
             exportAction={
               <ReportExportButton
                 account={account}
-                incidents={state.incidents}
-                reportData={state.reportData}
-                baseFilename="SMAC_Monthly_Incident_Report"
+                incidents={groups[requestKind]}
+                reportData={view}
+                baseFilename={`SMAC_Monthly_${requestKind.toUpperCase()}_Report`}
               />
             }
           />

@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const reports = getServerStoredAgingReports();
+    const reports = await getServerStoredAgingReports();
     return NextResponse.json({
       success: true,
       reports,
@@ -17,7 +17,7 @@ export async function GET() {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to retrieve reports',
+        error: 'Failed to retrieve reports',
       },
       { status: 500 }
     );
@@ -25,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const denied = requireAdmin(request);
+  const denied = await requireAdmin(request);
   if (denied) return denied;
   try {
     const body = await request.json();
@@ -35,8 +35,8 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
-    saveServerStoredAgingReport(body);
-    recordAudit(getAdminSession(), 'report.published', { type: 'aging', id: typeof body.id === 'string' ? body.id : undefined });
+    await saveServerStoredAgingReport(body);
+    await recordAudit(await getAdminSession(), 'report.published', { type: 'aging', id: typeof body.id === 'string' ? body.id : undefined });
     return NextResponse.json({
       success: true,
       message: 'Aging report persisted to server successfully',
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to save aging report',
+        error: 'Failed to save aging report',
       },
       { status: 500 }
     );

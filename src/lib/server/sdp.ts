@@ -98,7 +98,7 @@ async function lookup(displayId: string, retry = true): Promise<string> {
 
 export async function resolveSdpRequest(requestId: string): Promise<string> {
   const displayId = sdpDisplayId(requestId);
-  if (!displayId) throw new SdpError(400, 'Enter a valid Request ID, such as IR-53184.');
+  if (!displayId) throw new SdpError(400, 'Enter a valid Request ID, such as IR-53184 or SR-12345.');
   try {
     const { base, portal } = settings();
     const key = `${base.origin}/${portal}/${displayId}`;

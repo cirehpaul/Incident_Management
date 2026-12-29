@@ -1,3 +1,4 @@
+import { appPath } from '@/lib/app-path';
 import { DEFAULT_DEPARTMENT_MAPPINGS, DepartmentMappingConfig } from '@/lib/departments/mappings';
 
 export interface StoredIncidentAssignmentClient {
@@ -14,7 +15,7 @@ export async function fetchDepartmentMappings(): Promise<{
   departments: string[];
 }> {
   try {
-    const res = await fetch('/api/departments/mappings');
+    const res = await fetch(appPath('/api/departments/mappings'));
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.mappings) {
@@ -35,7 +36,7 @@ export async function fetchDepartmentMappings(): Promise<{
 
 export async function fetchStoredAssignments(): Promise<Record<string, StoredIncidentAssignmentClient>> {
   try {
-    const res = await fetch('/api/incidents/assignments');
+    const res = await fetch(appPath('/api/incidents/assignments'));
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.assignments) {
@@ -56,7 +57,7 @@ export async function persistAssignment(assignment: StoredIncidentAssignmentClie
   assignment?: StoredIncidentAssignmentClient;
 }> {
   try {
-    const res = await fetch('/api/incidents/assignments', {
+    const res = await fetch(appPath('/api/incidents/assignments'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(assignment),
@@ -85,7 +86,7 @@ export async function persistAssignmentsBulk(assignments: StoredIncidentAssignme
   warnings?: { requestId: string; error: string }[];
 }> {
   try {
-    const res = await fetch('/api/incidents/assignments', {
+    const res = await fetch(appPath('/api/incidents/assignments'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(assignments),
@@ -111,7 +112,7 @@ export async function fetchPublishedReports(
   type: 'weekly' | 'aging' | 'monthly',
   signal: AbortSignal,
 ): Promise<Record<string, unknown>[]> {
-  const response = await fetch(`/api/reports/${type}`, { cache: 'no-store', signal });
+  const response = await fetch(appPath(`/api/reports/${type}`), { cache: 'no-store', signal });
   if (!response.ok) throw new Error(`Could not load ${type} reports (${response.status}).`);
   const data = await response.json();
   if (!data?.success || !Array.isArray(data.reports)) {
@@ -122,14 +123,14 @@ export async function fetchPublishedReports(
 
 export async function persistServerWeeklyReport(report: Record<string, unknown>): Promise<boolean> {
   try {
-    const response = await fetch('/api/reports/weekly', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) });
+    const response = await fetch(appPath('/api/reports/weekly'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(report) });
     return response.ok;
   } catch { return false; }
 }
 
 export async function persistServerAgingReport(report: Record<string, unknown>): Promise<boolean> {
   try {
-    const res = await fetch('/api/reports/aging', {
+    const res = await fetch(appPath('/api/reports/aging'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(report),
@@ -142,7 +143,7 @@ export async function persistServerAgingReport(report: Record<string, unknown>):
 
 export async function persistServerMonthlyReport(report: Record<string, unknown>): Promise<boolean> {
   try {
-    const res = await fetch('/api/reports/monthly', {
+    const res = await fetch(appPath('/api/reports/monthly'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(report),
@@ -155,7 +156,7 @@ export async function persistServerMonthlyReport(report: Record<string, unknown>
 
 export async function fetchServerIRAnalytics(): Promise<{ batches: unknown[]; tickets: unknown[] } | null> {
   try {
-    const res = await fetch('/api/reports/ir-analytics');
+    const res = await fetch(appPath('/api/reports/ir-analytics'));
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.data) {
@@ -170,7 +171,7 @@ export async function fetchServerIRAnalytics(): Promise<{ batches: unknown[]; ti
 
 export async function persistServerIRAnalytics(data: Record<string, unknown>): Promise<boolean> {
   try {
-    const res = await fetch('/api/reports/ir-analytics', {
+    const res = await fetch(appPath('/api/reports/ir-analytics'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),

@@ -1,4 +1,5 @@
-﻿import type { Incident } from '@/types/incident';
+import { appPath } from '@/lib/app-path';
+import type { Incident } from '@/types/incident';
 import type { WeeklyReportData } from '@/types/sla';
 import type { AgingReportData } from '@/types/aging';
 import type { MonthlyReportData } from '@/types/monthly';
@@ -35,7 +36,7 @@ export function getLegacyStoredReports(): StoredReport[] {
 }
 
 async function archiveRequest(method: string, body?: unknown) {
-  const response = await fetch('/api/reports/archive', {
+  const response = await fetch(appPath('/api/reports/archive'), {
     method,
     cache: 'no-store',
     ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
@@ -139,24 +140,48 @@ export async function deleteStoredReport(report: StoredReport): Promise<void> {
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
 import type { PreviousWeekSLA } from '@/types/sla';
 import type { PreviousWeekAging } from '@/types/aging';
+import { ECS_SDS, ECS_ISS, agingTeamDistribution, agingTeamSlaRows, classifySlaReport, summarizeTeamMetric, weeklyTeamBreakdown, type ReportTeamParent } from '@/lib/report/team-groups';
+import { splitRequests } from '@/lib/report/request-kind';
+import { agingRequestView, weeklyRequestView } from '@/lib/report/request-view';
 
 export function extractWeeklySLAFromStored(report: StoredReport): PreviousWeekSLA {
   const data = report.reportData as WeeklyReportData;
+  const incidents = report.routedIncidents ?? [];
+  const { ir, sr } = splitRequests(incidents);
+  if (!sr.length) return weeklyComparison(data, incidents);
+  return {
+    ...weeklyComparison(weeklyRequestView(data, 'ir', ir, incidents), ir),
+    serviceRequests: weeklyComparison(weeklyRequestView(data, 'sr', sr, incidents), sr),
+  };
+}
+
+function weeklyComparison(data: WeeklyReportData, incidents: Incident[]): PreviousWeekSLA {
   const firstResponse: Record<string, number | null> = {};
   const resolutionTime: Record<string, number | null> = {};
 
-  for (const team of REPORT_TEAMS) {
-    const frItem = data.currentWeek?.firstResponse?.find((t) => t.teamName === team);
-    const rtItem = data.currentWeek?.resolutionTime?.find((t) => t.teamName === team);
+  const currentWeek = data.currentWeek && classifySlaReport(data.currentWeek, incidents);
+  const teams = new Set([...REPORT_TEAMS, ...(data.teamOrder ?? []), ...(currentWeek?.firstResponse ?? []).map((row) => row.teamName),
+    ...(currentWeek?.resolutionTime ?? []).map((row) => row.teamName)]);
+  for (const team of Array.from(teams)) {
+    const frItem = currentWeek?.firstResponse?.find((t) => t.teamName === team);
+    const rtItem = currentWeek?.resolutionTime?.find((t) => t.teamName === team);
     firstResponse[team] = frItem?.slaPassRate !== undefined ? frItem.slaPassRate : null;
     resolutionTime[team] = rtItem?.slaPassRate !== undefined ? rtItem.slaPassRate : null;
   }
 
+  function compareGroup(parent: ReportTeamParent) {
+    if (!currentWeek) return undefined;
+    const group = weeklyTeamBreakdown({ ...data, currentWeek }, incidents, parent);
+    return Object.fromEntries((['firstResponse', 'resolutionTime'] as const).map((metric) => [metric,
+      Object.fromEntries([summarizeTeamMetric(parent, group[metric]), ...group[metric]].map((row) => [row.teamName, row.slaPassRate]))]));
+  }
   return {
     firstResponse,
     resolutionTime,
     firstResponseTotal: data.currentWeek?.firstResponseTotal?.slaPassRate ?? null,
     resolutionTimeTotal: data.currentWeek?.resolutionTimeTotal?.slaPassRate ?? null,
+    ecsSds: compareGroup(ECS_SDS),
+    ecsIss: compareGroup(ECS_ISS),
   };
 }
 
@@ -169,29 +194,55 @@ export function getPriorAgingReports(reports: StoredReport[], beforeGeneratedAt?
 
 export function extractAgingFromStored(report: StoredReport): PreviousWeekAging {
   const data = report.reportData as AgingReportData;
+  const incidents = report.routedIncidents ?? [];
+  const { ir, sr } = splitRequests(incidents);
+  if (!sr.length) return agingComparison(report, data, incidents);
+  return {
+    ...agingComparison(report, agingRequestView(data, 'ir', ir, incidents), ir),
+    serviceRequests: agingComparison(report, agingRequestView(data, 'sr', sr, incidents), sr),
+  };
+}
+
+function agingComparison(report: StoredReport, data: AgingReportData, incidents: Incident[]): PreviousWeekAging {
   const teamTotals: Record<string, number | null> = {};
   const firstResponse: Record<string, number | null> = {};
   const resolutionTime: Record<string, number | null> = {};
 
-  const teams = new Set([...REPORT_TEAMS, ...(data.teamOrder || []), ...(data.slaRows || []).map(row => row.teamName)]);
+  const aging = agingTeamDistribution(data.agingRows ?? [], incidents);
+  const sla = agingTeamSlaRows(data.slaRows ?? [], incidents);
+  const issAging = agingTeamDistribution(data.agingRows ?? [], incidents, ECS_ISS);
+  const issSla = agingTeamSlaRows(data.slaRows ?? [], incidents, ECS_ISS);
+  const teams = new Set([...REPORT_TEAMS, ...(data.teamOrder || []), ...sla.rows.map((row) => row.teamName), ...aging.rows.map((row) => row.teamName)]);
   for (const team of Array.from(teams)) {
-    const row = data.agingRows?.find((r) => r.teamName === team);
+    const row = aging.rows.find((r) => r.teamName === team);
     teamTotals[team] = row !== undefined ? row.totalAging : null;
-    const slaRow = data.slaRows?.find((r) => r.teamName === team);
+    const slaRow = sla.rows.find((r) => r.teamName === team);
     firstResponse[team] = slaRow?.firstResponse.slaPassRate ?? null;
     resolutionTime[team] = slaRow?.resolutionTime.slaPassRate ?? null;
   }
 
+  const slaGroups = [sla.summary, ...sla.children];
+  const issSlaGroups = [issSla.summary, ...issSla.children];
   return {
     teamTotals,
     grandTotal: data.agingGrandTotal ?? null,
     sourcePeriod: report.period || data.reportPeriod,
     sourceReportId: report.id,
+    ecsSdsTeamTotals: Object.fromEntries([aging.summary, ...aging.children].map((row) => [row.teamName, row.totalAging])),
+    ecsIssTeamTotals: Object.fromEntries([issAging.summary, ...issAging.children].map((row) => [row.teamName, row.totalAging])),
     sla: {
       firstResponse,
       resolutionTime,
       firstResponseTotal: data.slaTotals?.firstResponse.slaPassRate ?? null,
       resolutionTimeTotal: data.slaTotals?.resolutionTime.slaPassRate ?? null,
+      ecsSds: {
+        firstResponse: Object.fromEntries(slaGroups.map((row) => [row.teamName, row.firstResponse.slaPassRate])),
+        resolutionTime: Object.fromEntries(slaGroups.map((row) => [row.teamName, row.resolutionTime.slaPassRate])),
+      },
+      ecsIss: {
+        firstResponse: Object.fromEntries(issSlaGroups.map((row) => [row.teamName, row.firstResponse.slaPassRate])),
+        resolutionTime: Object.fromEntries(issSlaGroups.map((row) => [row.teamName, row.resolutionTime.slaPassRate])),
+      },
     },
   };
 }

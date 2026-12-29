@@ -3,18 +3,31 @@ import type { SLAReport } from './sla';
 import { getTechnician } from '@/lib/monthly/technician';
 import { isMonthlyClosedTicket } from '@/lib/monthly/ticket-status';
 
-export const ALL_TICKETS_COLUMNS = [
+export const MONTHLY_REQUEST_COLUMNS = [
   'RequestID',
+  'Created By',
   'Technician',
   'Affected Client/Department',
   'Category',
   'Sub Category',
   'Item',
+  'Priority',
+  'Description',
+  'Request Status',
+  'Created Time',
+  'Date/Time Occurred:',
+  'Assigned Time',
+  'First Response Overdue Status',
+  'Responded Date',
+  'Overdue Status',
+  'Completed Time',
+] as const;
+
+export const ALL_TICKETS_COLUMNS = [
+  ...MONTHLY_REQUEST_COLUMNS,
   'If others, please specify',
   'System/Application/Server name:',
   'Impact Details',
-  'Priority',
-  'Description',
   'Findings',
   'Resolution:',
   'Identified Root cause of the Problem',
@@ -24,66 +37,22 @@ export const ALL_TICKETS_COLUMNS = [
   'Revised Identified Root Cause',
   'Lessons Learned',
   'Accomplished By',
-  'Request Status',
   'Closing Comments',
   'Closure Code',
   'Closure Comments',
   'Location of the Incident:',
-  'Created Time',
-  'Date/Time Occurred:',
-  'Assigned Time',
-  'First Response Overdue Status',
-  'Responded Date',
   'Response Due By Time',
   'Due By Time',
   'Time Elapsed',
   'Resolved Time',
-  'Overdue Status',
-  'Completed Time',
   'Duration',
   'Did it exceed 24 hours?\nFALSE',
   'Remarks',
 ] as const;
 
-export const CLOSED_TICKETS_COLUMNS = [
-  'RequestID',
-  'Technician',
-  'Affected Client/Department',
-  'Category',
-  'Sub Category',
-  'Item',
-  'If others, please specify',
-  'System/Application/Server name:',
-  'Impact Details',
-  'Priority',
-  'Description',
-  'Findings',
-  'Resolution:',
-  'Identified Root cause of the Problem',
-  'Root Cause Type',
-  'Identified Root Cause',
-  'Lessons Learned',
-  'Accomplished By',
-  'Request Status',
-  'Closing Comments',
-  'Closure Code',
-  'Closure Comments',
-  'Location of the Incident:',
-  'Created Time',
-  'Date/Time Occurred:',
-  'Assigned Time',
-  'First Response Overdue Status',
-  'Responded Date',
-  'Response Due By Time',
-  'Due By Time',
-  'Time Elapsed',
-  'Resolved Time',
-  'Overdue Status',
-  'Completed Time',
-  'Duration',
-  'Did it exceed 24 hours?\nFALSE',
-  'Remarks',
-] as const;
+export const CLOSED_TICKETS_COLUMNS = ALL_TICKETS_COLUMNS.filter(
+  column => column !== 'Revised Root Cause Type' && column !== 'Revised Identified Root Cause',
+);
 
 export const FIRST_RESPONSE_COLUMNS = [
   'Request ID',
@@ -106,6 +75,11 @@ export function isRevisedRootCauseColumn(name: string): boolean {
   return key === 'revisedrootcausetype' || key === 'revisedidentifiedrootcause';
 }
 
+export function isLateFilingColumn(name: string): boolean {
+  const key = monthlyColumnKey(name);
+  return key.includes('exceed') && key.includes('24');
+}
+
 export function getIncidentMonthlyValue(inc: Incident, colName: string): string {
   const lc = monthlyColumnKey(colName);
   if (lc === 'technician') return getTechnician(inc);
@@ -126,7 +100,7 @@ export function getIncidentMonthlyValue(inc: Incident, colName: string): string 
     if (raw === 'FALSE') return 'FALSE';
     return inc.firstResponseOverdue ? 'TRUE' : 'FALSE';
   }
-  if (lc.includes('exceed') && lc.includes('24')) {
+  if (isLateFilingColumn(colName)) {
     if (inc.rawData) {
       for (const [k, v] of Object.entries(inc.rawData)) {
         if (/exceed.*24/i.test(k)) {

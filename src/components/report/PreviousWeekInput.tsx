@@ -1,9 +1,10 @@
-﻿'use client';
+'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
 import type { PreviousWeekSLA } from '@/types/sla';
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
 import { SlaPercentageInput } from './SlaPercentageInput';
+import { isIssReportTeam, isSdsReportTeam } from '@/lib/report/team-groups';
 import {
   getStoredReports,
   extractWeeklySLAFromStored,
@@ -107,6 +108,8 @@ export function PreviousWeekInput({ initialValues, autoFill = true, onSave, onBa
       ...values,
       [section]: newSectionValues,
       [totalKey]: autoTotal,
+      ecsSds: isSdsReportTeam(team) ? { ...values.ecsSds, [section]: undefined } : values.ecsSds,
+      ecsIss: isIssReportTeam(team) ? { ...values.ecsIss, [section]: undefined } : values.ecsIss,
     };
 
     setValues(newValues);
@@ -196,7 +199,7 @@ export function PreviousWeekInput({ initialValues, autoFill = true, onSave, onBa
             <tr>
               <th className="col-team">Final Team</th>
               <th className="col-sla" colSpan={1}>First Response (%)</th>
-              <th className="col-sla" colSpan={1}>Resolution Time (%)</th>
+              <th className="col-sla" colSpan={1}>Resolution Response (%)</th>
             </tr>
           </thead>
           <tbody>

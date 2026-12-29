@@ -1,5 +1,5 @@
-﻿import type { Incident } from '@/types/incident';
-import type { TeamSLAResult } from '@/types/sla';
+import type { Incident } from '@/types/incident';
+import { SLA_PASS_RATE_TARGET, type TeamSLAResult } from '@/types/sla';
 import type {
   MonthlyReportData,
   MonthlyKPI,
@@ -9,9 +9,10 @@ import type {
 import { generateMonthlyRemarks } from './remarks';
 import { evaluateFirstResponseOverdue, evaluateResolutionOverdue } from '@/lib/sla/calculator';
 import { getImportedSLAStatus } from '@/lib/sla/status';
-import { isCreatedOutsideOfficeHours, toValidDate } from '@/lib/aging/calculator';
+import { isCreatedOutsideOfficeHours, isISSTeam, toValidDate } from '@/lib/aging/calculator';
 import { applyReportTicketEdit, findAcceptableFRCandidate as findReportCandidate } from '@/lib/report/ticket-edits';
-import { getImportedTechnician, getTechnician } from './technician';
+import { ECS_SDS, ECS_ISS, ECS_HRAD, classifySlaReport, groupedReportOrder, splitTeamSlaReport, summarizeTeamMetric } from '@/lib/report/team-groups';
+import { canonicalMonthlyTechnician, getImportedTechnician, getTechnician } from './technician';
 import { isMonthlyClosedTicket } from './ticket-status';
 
 export { getTechnician } from './technician';
@@ -25,7 +26,6 @@ export const MONTHLY_DEFAULT_TECHNICIANS = [
   'ECS PSD',
 ];
 
-const KPI_TARGET = 85; // 85% threshold
 
 
 export function isRawFirstResponseOverdue(inc: Incident): boolean {
@@ -64,6 +64,7 @@ export function filterClosedTickets(incidents: Incident[]): Incident[] {
  * and do NOT get the after-hours / weekend exception.
  */
 export function isISS24x7(inc: Incident): boolean {
+  if (inc.reportTechnician) return isISSTeam(inc.reportTechnician, inc);
   const team = (inc.assignedTeam || inc.sourceTeam || inc.department || '').toLowerCase().trim();
   const tech = (
     (typeof inc.rawData?.['Technician'] === 'string' ? inc.rawData['Technician'] : '') ||
@@ -143,6 +144,7 @@ function groupByTechnician(incidents: Incident[]): Map<string, Incident[]> {
 }
 
 function getTechnicianOrder(incidents: Incident[], preferred = MONTHLY_DEFAULT_TECHNICIANS): string[] {
+  const preferredNames = Array.from(new Set(preferred.map(canonicalMonthlyTechnician)));
   const found = new Set<string>();
   for (const inc of incidents) {
     const t = getTechnician(inc);
@@ -150,7 +152,7 @@ function getTechnicianOrder(incidents: Incident[], preferred = MONTHLY_DEFAULT_T
   }
 
   const result: string[] = [];
-  for (const p of preferred) {
+  for (const p of preferredNames) {
     if (found.has(p)) {
       result.push(p);
       found.delete(p);
@@ -160,7 +162,7 @@ function getTechnicianOrder(incidents: Incident[], preferred = MONTHLY_DEFAULT_T
     result.push(r);
   });
 
-  return result.length > 0 ? result : preferred;
+  return result.length > 0 ? result : preferredNames;
 }
 
 function buildTechnicianSLA(
@@ -210,6 +212,10 @@ function buildTechnicianSLA(
     });
   }
 
+  return { rows, totals: summarizeTechnicianRows('Total', rows) };
+}
+
+function summarizeTechnicianRows(technician: string, rows: MonthlyTechnicianSLA[]): MonthlyTechnicianSLA {
   const totalFrTotal = rows.reduce((s, r) => s + r.frTotal, 0);
   const totalFrFailed = rows.reduce((s, r) => s + r.frFailed, 0);
   const totalFrPassed = rows.reduce((s, r) => s + r.frPassed, 0);
@@ -217,39 +223,51 @@ function buildTechnicianSLA(
   const totalRtFailed = rows.reduce((s, r) => s + r.rtFailed, 0);
   const totalRtPassed = rows.reduce((s, r) => s + r.rtPassed, 0);
 
-  const totals: MonthlyTechnicianSLA = {
-    technician: 'Total',
+  return {
+    technician,
     frTotal: totalFrTotal,
     frFailed: totalFrFailed,
     frPassed: totalFrPassed,
     frPassRate: totalFrTotal > 0 ? (totalFrPassed / totalFrTotal) * 100 : null,
-    frFailedIds: rows.flatMap((r) => r.frFailedIds),
-    frPassedIds: rows.flatMap((r) => r.frPassedIds),
-    frTotalIds: rows.flatMap((r) => r.frTotalIds),
+    frFailedIds: rows.flatMap((r) => r.frFailedIds ?? []),
+    frPassedIds: rows.flatMap((r) => r.frPassedIds ?? []),
+    frTotalIds: rows.flatMap((r) => r.frTotalIds ?? []),
     rtTotal: totalRtTotal,
     rtFailed: totalRtFailed,
     rtPassed: totalRtPassed,
     rtPassRate: totalRtTotal > 0 ? (totalRtPassed / totalRtTotal) * 100 : null,
-    rtFailedIds: rows.flatMap((r) => r.rtFailedIds),
-    rtPassedIds: rows.flatMap((r) => r.rtPassedIds),
-    rtTotalIds: rows.flatMap((r) => r.rtTotalIds),
+    rtFailedIds: rows.flatMap((r) => r.rtFailedIds ?? []),
+    rtPassedIds: rows.flatMap((r) => r.rtPassedIds ?? []),
+    rtTotalIds: rows.flatMap((r) => r.rtTotalIds ?? []),
   };
+}
 
-  return { rows, totals };
+export function mergeMonthlyTechnicianRows(rows: MonthlyTechnicianSLA[]): MonthlyTechnicianSLA[] {
+  const groups = new Map<string, MonthlyTechnicianSLA[]>();
+  for (const row of rows) {
+    const technician = canonicalMonthlyTechnician(row.technician);
+    const group = groups.get(technician);
+    if (group) group.push(row);
+    else groups.set(technician, [row]);
+  }
+  if (groups.size === rows.length && rows.every((row) => groups.has(row.technician))) return rows;
+  return Array.from(groups, ([technician, members]) => members.length > 1
+    ? summarizeTechnicianRows(technician, members)
+    : { ...members[0], technician });
 }
 
 function buildKPIs(totals: MonthlyTechnicianSLA): MonthlyKPI[] {
   return [
     {
       label: 'Target Response Time',
-      targetPercent: KPI_TARGET,
+      targetPercent: SLA_PASS_RATE_TARGET,
       countOfPassed: totals.frPassed,
       totalIRs: totals.frTotal,
       percentageResult: totals.frPassRate ?? 0,
     },
     {
       label: 'Target Resolution Time',
-      targetPercent: KPI_TARGET,
+      targetPercent: SLA_PASS_RATE_TARGET,
       countOfPassed: totals.rtPassed,
       totalIRs: totals.rtTotal,
       percentageResult: totals.rtPassRate ?? 0,
@@ -298,6 +316,44 @@ function toTeamSLAResult(row: MonthlyTechnicianSLA, metric: 'fr' | 'rt'): TeamSL
   };
 }
 
+export function monthlyTechnicianBreakdown(rows: MonthlyTechnicianSLA[], incidents: Incident[]) {
+  const techRows = mergeMonthlyTechnicianRows(rows);
+  const source = {
+    firstResponse: techRows.map((row) => toTeamSLAResult(row, 'fr')),
+    resolutionTime: techRows.map((row) => toTeamSLAResult(row, 'rt')),
+  };
+  const classified = classifySlaReport(source, incidents);
+  const { firstResponse, resolutionTime } = splitTeamSlaReport(classified, incidents);
+  const iss = splitTeamSlaReport(classified, incidents, ECS_ISS);
+  const hrad = splitTeamSlaReport(classified, incidents, ECS_HRAD);
+  const toMonthly = (fr: TeamSLAResult, rt: TeamSLAResult): MonthlyTechnicianSLA => ({
+    technician: fr.teamName,
+    frTotal: fr.total, frFailed: fr.failed, frPassed: fr.passed, frPassRate: fr.slaPassRate,
+    frTotalIds: fr.incidentIds, frFailedIds: fr.failedIncidentIds, frPassedIds: fr.passedIncidentIds,
+    rtTotal: rt.total, rtFailed: rt.failed, rtPassed: rt.passed, rtPassRate: rt.slaPassRate,
+    rtTotalIds: rt.incidentIds, rtFailedIds: rt.failedIncidentIds, rtPassedIds: rt.passedIncidentIds,
+  });
+  const summary = toMonthly(summarizeTeamMetric(ECS_SDS, firstResponse), summarizeTeamMetric(ECS_SDS, resolutionTime));
+  const issSummary = toMonthly(summarizeTeamMetric(ECS_ISS, iss.firstResponse), summarizeTeamMetric(ECS_ISS, iss.resolutionTime));
+  const hradSummary = toMonthly(summarizeTeamMetric(ECS_HRAD, hrad.firstResponse), summarizeTeamMetric(ECS_HRAD, hrad.resolutionTime));
+  const frByTeam = new Map(classified.firstResponse.map((row) => [row.teamName, row]));
+  const rtByTeam = new Map(classified.resolutionTime.map((row) => [row.teamName, row]));
+  const allTeams = Array.from(new Set([...Array.from(frByTeam.keys()), ...Array.from(rtByTeam.keys())]));
+  const hasTickets = (row: MonthlyTechnicianSLA) => row.frTotal > 0 || row.rtTotal > 0;
+  return {
+    rows: groupedReportOrder(allTeams.map((teamName) => ({ teamName })), { [ECS_SDS]: { teamName: ECS_SDS }, [ECS_ISS]: { teamName: ECS_ISS }, [ECS_HRAD]: { teamName: ECS_HRAD } })
+      .map(({ teamName }) => {
+        if (teamName === ECS_SDS) return summary;
+        if (teamName === ECS_ISS) return issSummary;
+        if (teamName === ECS_HRAD) return hradSummary;
+        return toMonthly(frByTeam.get(teamName) ?? summarizeTeamMetric(teamName, []), rtByTeam.get(teamName) ?? summarizeTeamMetric(teamName, []));
+      }).filter(hasTickets),
+    children: firstResponse.map((row, index) => toMonthly(row, resolutionTime[index])).filter(hasTickets),
+    issChildren: iss.firstResponse.map((row, index) => toMonthly(row, iss.resolutionTime[index])).filter(hasTickets),
+    hradChildren: hrad.firstResponse.map((row, index) => toMonthly(row, hrad.resolutionTime[index])).filter(hasTickets),
+  };
+}
+
 export function calculateMonthlyReport(
   incidents: Incident[],
   reportPeriod: string,
@@ -305,7 +361,7 @@ export function calculateMonthlyReport(
   referenceDate = new Date()
 ): MonthlyReportData {
   const technicians = teamOrder
-    ? Array.from(new Set([...teamOrder, ...getTechnicianOrder(incidents, [])]))
+    ? Array.from(new Set([...teamOrder.map(canonicalMonthlyTechnician), ...getTechnicianOrder(incidents, [])]))
     : getTechnicianOrder(incidents);
   const closedTickets = filterClosedTickets(incidents);
 
@@ -336,13 +392,31 @@ export function calculateMonthlyReport(
 }
 
 export function refreshStoredMonthlyReport(data: MonthlyReportData, routedIncidents?: Incident[]): MonthlyReportData {
+  if (data.technicianSLA) {
+    const technicianSLA = mergeMonthlyTechnicianRows(data.technicianSLA);
+    if (technicianSLA !== data.technicianSLA) {
+      data = {
+        ...data,
+        technicianSLA,
+        teamOrder: Array.from(new Set((data.teamOrder ?? []).map(canonicalMonthlyTechnician))),
+        slaReport: data.slaReport && {
+          ...data.slaReport,
+          firstResponse: technicianSLA.map((row) => toTeamSLAResult(row, 'fr')),
+          resolutionTime: technicianSLA.map((row) => toTeamSLAResult(row, 'rt')),
+        },
+        remarks: generateMonthlyRemarks(data.kpis, technicianSLA, data.technicianTotals),
+      };
+    }
+  }
   const incidents = data.allTickets?.length ? data.allTickets : routedIncidents ?? data.allTickets;
   if (!Array.isArray(incidents)) return data;
 
-  const hrIds = new Set(data.technicianSLA?.find((row) => row.technician === 'ECS HR')?.frTotalIds);
-  const hasOutdatedTechnician = incidents.some((incident) =>
-    !hrIds.has(incident.requestId) && getTechnician(incident) !== getImportedTechnician(incident)
-  );
+  const technicianById = new Map(data.technicianSLA?.flatMap((row) =>
+    (row.frTotalIds ?? []).map((id) => [id, row.technician] as const)));
+  const hasOutdatedTechnician = incidents.some((incident) => {
+    const technician = getTechnician(incident);
+    return technician !== getImportedTechnician(incident) && technicianById.get(incident.requestId) !== technician;
+  });
   const { firstResponseTotal, resolutionTimeTotal } = data.slaReport || {};
   const totals = data.technicianTotals;
   const summariesAgree = totals && firstResponseTotal?.total === totals.frTotal &&

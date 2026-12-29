@@ -62,14 +62,15 @@ export interface NormalizedTicket {
   conflictNote?: string;
 }
 
-export type AgingCategory = '0-2d' | '3-6d' | '7-13d' | '14-29d' | '30+d' | 'resolved';
+export type AgingCategory = '0-2d' | '3-6d' | '7-13d' | '14-29d' | '30+d' | 'unknown' | 'resolved';
 export const AGING_CATEGORY_LABELS: Record<AgingCategory, string> = {
   '0-2d': '0–2 days',
   '3-6d': '3–6 days',
   '7-13d': '7–13 days',
   '14-29d': '14–29 days',
   '30+d': '30+ days',
-  'resolved': 'Resolved',
+  'unknown': 'Unknown age',
+  'resolved': 'Completed',
 };
 
 export type InactivityCategory = 'active' | '3+d' | '7+d' | '14+d' | '30+d';
@@ -107,6 +108,7 @@ export interface IRSummaryStats {
   totalImportedRows: number;
   totalUniqueIRs: number;
   totalUniqueTickets: number;
+  activeTickets: number;
   openTickets: number;
   pendingTickets: number;
   inProgressTickets: number;
@@ -115,6 +117,7 @@ export interface IRSummaryStats {
   noMovement7d: number;
   noMovement14d: number;
   noMovement30d: number;
+  stagnantTickets: number;
   resolutionRate: number | null;
   avgResolutionDays: number | null;
   oldestInactiveTicketDays: number | null;
@@ -142,6 +145,9 @@ export interface DistributionBar {
   ids?: string[];
 }
 
+export const ANALYTICS_TOP_COUNT = 5;
+export const NOT_ASSIGNED_DEPARTMENT = 'Not Assigned';
+
 export interface TechnicianRankRow {
   rank: number;
   technician: string;
@@ -153,6 +159,7 @@ export interface TechnicianRankRow {
   noMovement7d: number;
   noMovement14d: number;
   noMovement30d: number;
+  stagnantTickets: number;
   resolutionRate: number | null;
   avgResolutionDays: number | null;
   ticketIds: string[];
@@ -168,7 +175,11 @@ export interface AgingDistributionRow {
 
 
 export type DateFilterField = 'createdDate' | 'lastUpdated' | 'resolvedDate' | 'lastMovementDate';
-export type TechRankMode = 'resolved' | 'assigned' | 'resolutionRate' | 'aging' | 'avgResolution';
+export type TechRankMode = 'resolved' | 'assigned' | 'resolutionRate' | 'aging';
+export type IRWorkload = 'active' | 'completed';
+export type IRChartSelection =
+  | { chart: 'trend'; label: string }
+  | { chart: 'aging'; label: string; bucket: AgingCategory };
 
 export interface IRDashboardFilters {
   dateFrom: string;
@@ -176,6 +187,7 @@ export interface IRDashboardFilters {
   dateField: DateFilterField;
   technician: string;
   status: string;
+  workload: IRWorkload | '';
   incidentType: string;
   department: string;
   agingCategory: string;
@@ -190,6 +202,7 @@ export const DEFAULT_FILTERS: IRDashboardFilters = {
   dateField: 'createdDate',
   technician: '',
   status: '',
+  workload: '',
   incidentType: '',
   department: '',
   agingCategory: '',

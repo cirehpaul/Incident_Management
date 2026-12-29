@@ -1,11 +1,6 @@
 @echo off
-title Incident Management Live Dashboard - Anatoly Server
+setlocal
 cd /d "%~dp0"
-
-echo =====================================================================
-echo   Starting Incident Management Live Ticket Dashboard on Anatoly
-echo =====================================================================
-echo.
 
 REM Verify Node.js
 where node >nul 2>nul
@@ -15,6 +10,12 @@ if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
+
+for /f "delims=" %%I in ('node -p "require('./package.json').name.toUpperCase()"') do set "coreAppName=%%I"
+if not defined coreAppName exit /b 1
+title %coreAppName% - Anatoly Server
+echo Starting %coreAppName% on Anatoly
+echo.
 
 REM Check if node_modules exists
 if not exist "node_modules\" (
@@ -33,12 +34,14 @@ echo =====================================================================
 echo   DASHBOARD READY FOR LOCAL NETWORK (LAN - NO VPN NEEDED)
 echo =====================================================================
 echo.
-powershell -NoProfile -Command "Write-Host 'Server Local IP addresses:'; (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.IPAddress -notlike '169.254*' }).IPAddress | ForEach-Object { Write-Host '  --> http://' $_ ':3100/public-dashboard' -ForegroundColor Green }"
+powershell -NoProfile -Command "Write-Host 'Server Local IP addresses:'; (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.IPAddress -notlike '169.254*' }).IPAddress | ForEach-Object { Write-Host '  --> http://' $_ ':3307/public-dashboard' -ForegroundColor Green; Write-Host '  --> http://' $_ ':3307/' -ForegroundColor Cyan }"
 echo.
 echo Press Ctrl+C in this window to stop the server.
 echo =====================================================================
 echo.
 
-npm run start
+call npm run start
+set "coreExitCode=%errorlevel%"
 pause
+exit /b %coreExitCode%
 

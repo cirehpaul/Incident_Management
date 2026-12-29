@@ -4,6 +4,8 @@ import type { WeeklyReportData } from '@/types/sla';
 import { AGING_BUCKET_ORDER, AGING_BUCKET_LABELS, type AgingRemarksRow, type AgingReportData } from '@/types/aging';
 import { ALL_TICKETS_COLUMNS, getIncidentMonthlyValue, isRevisedRootCauseColumn, type MonthlyReportData } from '@/types/monthly';
 import { REPORT_TEAMS } from '@/lib/routing/routing-engine';
+import { getAutomaticRemarksTeam } from '@/lib/aging/calculator';
+import { agingTeamDistribution, agingTeamSlaRows, classifySlaReport } from './team-groups';
 
 const TECHNICIAN_HEADER = /^(?:(?:assigned |current |support )?technician(?: name)?|assigned (?:to|team)|auto assigned group\/technician|tech(?: name)?|agent(?: name)?)$/i;
 
@@ -101,8 +103,10 @@ function agingIncidentRowValues(row: AgingRemarksRow) {
   ];
 }
 
-function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData): void {
+function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData, incidents: Incident[]): void {
   const bucketOrder = AGING_BUCKET_ORDER;
+  const agingRows = agingTeamDistribution(reportData.agingRows, incidents).rows;
+  const teamSlaRows = agingTeamSlaRows(reportData.slaRows, incidents).rows;
   const distRows: (string | number)[][] = [
     ['Aging Incident Report', reportData.reportPeriod || ''],
     [],
@@ -112,7 +116,7 @@ function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData): void
       'Total Aging IRs (this week)',
       'Total Aging IRs (last week)',
     ],
-    ...reportData.agingRows.map((r) => [
+    ...agingRows.map((r) => [
       r.teamName,
       ...bucketOrder.map((b) => r.buckets[b] || 0),
       r.totalAging,
@@ -120,7 +124,7 @@ function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData): void
     ]),
     [
       'Total',
-      ...bucketOrder.map((b) => reportData.agingRows.reduce((sum, r) => sum + (r.buckets[b] || 0), 0)),
+      ...bucketOrder.map((b) => agingRows.reduce((sum, r) => sum + (r.buckets[b] || 0), 0)),
       reportData.agingGrandTotal,
       reportData.previousWeek?.grandTotal ?? '-',
     ],
@@ -132,17 +136,17 @@ function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData): void
     [],
     [
       'Final Team',
-      'Total # of IRs',
-      'FR Failed',
-      'FR Passed',
+      'Total Tickets',
+      'First Response Failed',
+      'First Response Passed',
       'FR Pass Rate This Week',
       'FR Pass Rate Last Week',
-      'RT Failed',
-      'RT Passed',
+      'Resolution Response Failed',
+      'Resolution Response Passed',
       'RT Pass Rate This Week',
       'RT Pass Rate Last Week',
     ],
-    ...reportData.slaRows.map((r) => [
+    ...teamSlaRows.map((r) => [
       r.teamName,
       r.totalIRs,
       r.firstResponse.failed,
@@ -186,7 +190,11 @@ function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData): void
         'Recent Update',
         'Responsible or Dependency',
       ],
-      ...rt.rows.map(row => [...agingIncidentRowValues(row), row.recentUpdate, row.responsibleOrDependency]),
+      ...rt.rows.map(row => [
+        ...agingIncidentRowValues(row),
+        row.recentUpdate,
+        getAutomaticRemarksTeam(row.category) ?? row.responsibleOrDependency,
+      ]),
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(remarksSheetRows), 'Remarks Table');
   }
@@ -194,34 +202,36 @@ function appendAgingSheets(wb: XLSX.WorkBook, reportData: AgingReportData): void
 
 function appendWeeklySheets(
   wb: XLSX.WorkBook,
-  reportData: WeeklyReportData
+  reportData: WeeklyReportData,
+  incidents: Incident[],
 ): void {
-  const teams = reportData.teamOrder || REPORT_TEAMS;
-  const cw = reportData.currentWeek;
+  const cw = classifySlaReport(reportData.currentWeek, incidents);
+  const teams = new Set(reportData.teamOrder || REPORT_TEAMS);
+  if (cw !== reportData.currentWeek) {
+    for (const row of [...cw.firstResponse, ...cw.resolutionTime]) teams.add(row.teamName);
+  }
   const pw = reportData.previousWeek;
 
   const summaryRows: (string | number)[][] = [
     [reportData.reportTitle || 'Closed Incident Weekly Report', reportData.reportPeriod || ''],
     [],
     [
-      'Final Team',
-      'First Response', '', '', '', '',
-      'Resolution Time', '', '', '', '',
+      'Final Team', 'Total Tickets',
+      'First Response', '', '', '',
+      'Resolution Response', '', '', '',
     ],
     [
-      '',
-      'Total # of IRs',
+      '', '',
       'Failed',
       'Passed',
       'SLA Pass Rate this week',
       'SLA Pass Rate as of last week',
-      'Total # of IRs',
       'Failed',
       'Passed',
       'SLA Pass Rate this week',
       'SLA Pass Rate as of last week',
     ],
-    ...teams.map((team) => {
+    ...Array.from(teams, (team) => {
       const fr = cw.firstResponse.find((r) => r.teamName === team);
       const rt = cw.resolutionTime.find((r) => r.teamName === team);
       const frPrev = pw?.firstResponse?.[team];
@@ -234,7 +244,6 @@ function appendWeeklySheets(
         fr ? fr.passed : 0,
         fr && fr.slaPassRate !== null ? `${fr.slaPassRate.toFixed(2)}%` : 'N/A',
         frPrev !== null && frPrev !== undefined ? `${frPrev.toFixed(2)}%` : '-',
-        rt ? rt.total : 0,
         rt ? rt.failed : 0,
         rt ? rt.passed : 0,
         rt && rt.slaPassRate !== null ? `${rt.slaPassRate.toFixed(2)}%` : 'N/A',
@@ -248,7 +257,6 @@ function appendWeeklySheets(
       cw.firstResponseTotal.passed,
       cw.firstResponseTotal.slaPassRate !== null ? `${cw.firstResponseTotal.slaPassRate.toFixed(2)}%` : 'N/A',
       pw?.firstResponseTotal !== null && pw?.firstResponseTotal !== undefined ? `${pw.firstResponseTotal.toFixed(2)}%` : '-',
-      cw.resolutionTimeTotal.total,
       cw.resolutionTimeTotal.failed,
       cw.resolutionTimeTotal.passed,
       cw.resolutionTimeTotal.slaPassRate !== null ? `${cw.resolutionTimeTotal.slaPassRate.toFixed(2)}%` : 'N/A',
@@ -272,9 +280,9 @@ export function exportToXLSX(
   } else {
     appendRoutedTicketSheets(workbook, incidents);
     if ('agingRows' in reportData) {
-      appendAgingSheets(workbook, reportData);
+      appendAgingSheets(workbook, reportData, incidents);
     } else {
-      appendWeeklySheets(workbook, reportData);
+      appendWeeklySheets(workbook, reportData, incidents);
     }
   }
 
